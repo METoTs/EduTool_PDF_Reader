@@ -55,6 +55,7 @@ Vec<int>* GetZoomStepCmdIds();
 void CollectZoomLevels(Vec<float>& out, bool forChm);
 
 extern Settings* gSettings;
+void SetAppUIFont(Str name);
 
 bool* FindSettingsBoolSetting(Str name);
 void ToggleSettingsBool(bool*);

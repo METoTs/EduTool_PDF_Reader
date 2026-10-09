@@ -1477,6 +1477,7 @@
     <ClInclude Include="..\src\PngOptimizer.h" />
     <ClInclude Include="..\src\Print.h" />
     <ClInclude Include="..\src\PrintWin11.h" />
+    <ClInclude Include="..\src\ProblemSheet.h" />
     <ClInclude Include="..\src\ProgressUpdateUI.h" />
     <ClInclude Include="..\src\ReadAloud.h" />
     <ClInclude Include="..\src\ReaderModel.h" />
@@ -1710,6 +1711,7 @@
     <ClCompile Include="..\src\PngOptimizer.cpp" />
     <ClCompile Include="..\src\Print.cpp" />
     <ClCompile Include="..\src\PrintWin11.cpp" />
+    <ClCompile Include="..\src\ProblemSheet.cpp" />
     <ClCompile Include="..\src\ReadAloud.cpp" />
     <ClCompile Include="..\src\ReaderModel.cpp" />
     <ClCompile Include="..\src\ReadingAutoScroll.cpp" />

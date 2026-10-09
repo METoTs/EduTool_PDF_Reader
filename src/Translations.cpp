@@ -8,6 +8,7 @@
 #include "SumatraConfig.h"
 
 #include "resource.h"
+#include "Version.h"
 #include "Translations.h"
 
 namespace trans {
@@ -126,6 +127,11 @@ static void ParseTranslationsTxt(Str d, Str langCode) {
 
 // don't free the result
 Str GetTranslation(Str s) {
+    // These local editor labels are not part of the upstream translation catalog.
+    if (str::Eq(s, StrL("문제 캡처")) || str::Eq(s, StrL("A4 배치")) || str::Eq(s, StrL("A4 문제 배치")) ||
+        str::Eq(s, StrL("원본 색상")) || str::Eq(s, StrL("글꼴 전환"))) {
+        return s;
+    }
     if (gCurrLangIdx == 0) {
         // 0 is english, no translation needed
         return s;
@@ -279,5 +285,9 @@ void Destroy() {
 } // namespace trans
 
 Str Tr(Str s) {
-    return trans::GetTranslation(s);
+    Str translated = trans::GetTranslation(s);
+    if (str::Contains(translated, StrL("SumatraPDF"))) {
+        return str::ReplaceTemp(translated, StrL("SumatraPDF"), StrL(kAppName));
+    }
+    return translated;
 }

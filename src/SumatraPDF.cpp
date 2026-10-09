@@ -136,6 +136,7 @@
 #include "Tests.h"
 #include "Version.h"
 #include "CachedObjects.h"
+#include "ProblemSheet.h"
 #include "SumatraPDF.h"
 #include "PerfLog.h"
 #include "SumatraLog.h"
@@ -148,8 +149,8 @@ constexpr const WCHAR* kCanvasClassName = L"SUMATRA_PDF_CANVAS";
 
 constexpr const char* kRestrictionsFileName = "sumatrapdfrestrict.ini";
 
-constexpr const char* kSumatraWindowTitle = "SumatraPDF";
-constexpr const WCHAR* kSumatraWindowTitleW = L"SumatraPDF";
+constexpr const char* kSumatraWindowTitle = kAppName;
+constexpr const WCHAR* kSumatraWindowTitleW = L"EduTool_PDF";
 
 // used to show it in debug, but is not very useful,
 // so always disable
@@ -3638,6 +3639,7 @@ void DeleteMainWindow(MainWindow* win) {
         return;
     }
 
+    DestroyProblemSheet(win);
     DeletePropertiesWindow(win->hwndFrame);
     DestroyToolbar(win);
     RevokeCanvasDropTarget(win->hwndCanvas);
@@ -5238,7 +5240,7 @@ void UpdateDocumentColors() {
     static int s_lastDocumentColorsFollowTheme = -1;
     bool preservePdfImages = pagesDark && GetPreservePdfImagesInDarkMode();
     int documentColorsFollowTheme = (int)GetDocumentColorsFollowTheme();
-    bool grayscale = gSettings->fixedPageUI.grayscale;
+    bool grayscale = gSettings->fixedPageUI.grayscale && !gSettings->originalDocumentColors;
 
     if ((text == gRenderCache->textColor) && (bg == gRenderCache->backgroundColor) &&
         (link == gRenderCache->linkColor) && preservePdfImages == s_lastPreservePdfImages &&
@@ -6092,6 +6094,10 @@ void CloseWindow(MainWindow* win, bool quitIfLast, bool forceClose) {
     logf("CloseWindow: win: 0x%p, hwndFrame: 0x%x, quitIfLast: %d, forceClose: %d\n", win, win->hwndFrame,
          (int)quitIfLast, (int)forceClose);
     win->isBeingClosed = true;
+    if (!forceClose && !MaybeSaveProblemSheet(win)) {
+        win->isBeingClosed = false;
+        return;
+    }
     ReportIf(forceClose && !quitIfLast);
     if (forceClose) {
         quitIfLast = true;
@@ -13173,6 +13179,24 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             }
             break;
 
+        case CmdCaptureProblem:
+            StartProblemCapture(win);
+            break;
+        case CmdProblemSheet:
+            ShowProblemSheet(win);
+            break;
+        case CmdOriginalDocumentColors:
+            gSettings->originalDocumentColors = !gSettings->originalDocumentColors;
+            UpdateDocumentColors();
+            ScheduleSaveSettings();
+            for (MainWindow* w : gWindows) {
+                ReCreateToolbar(w);
+                ScheduleUiUpdate(w, kUiForceRelayout | kUiToolbarDirty);
+            }
+            break;
+        case CmdTogglePretendard:
+            SetAppUIFont(str::EqI(gSettings->uIFontName, StrL("Pretendard")) ? StrL("automatic") : StrL("Pretendard"));
+            break;
         case CmdSaveSelectionAsImage:
             ShowSaveSelectionAsImageDialog(win);
             break;
@@ -16337,6 +16361,9 @@ static int RunMessageLoop() {
     MSG msg;
 
     while (GetMessage(&msg, nullptr, 0, 0)) {
+        if (ProblemSheetTranslate(msg)) {
+            continue;
+        }
         if (PreTranslateMessage(msg)) {
             continue;
         }
@@ -18348,7 +18375,8 @@ int APIENTRY WinMain(_In_ HINSTANCE /*hInstance*/, _In_opt_ HINSTANCE /*hPrevIns
     UpdateSettings(flags);
 
     // UpdateDocumentColors() keeps it in sync after this
-    AtomicBoolSet(&gRenderCache->grayscalePageColors, gSettings->fixedPageUI.grayscale);
+    AtomicBoolSet(&gRenderCache->grayscalePageColors,
+                  gSettings->fixedPageUI.grayscale && !gSettings->originalDocumentColors);
 
     SetCurrentLang(flags.lang ? flags.lang : gSettings->uiLanguage);
     if (flags.showPrintersDialog) {

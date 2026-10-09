@@ -334,6 +334,10 @@ static SeqStrings gCommandNames =
     "CmdOpenFileWithSumatraFilePicker\0"
     "CmdSelectCurrentPage\0"
     "CmdZoomFitVisible\0"
+    "CmdCaptureProblem\0"
+    "CmdProblemSheet\0"
+    "CmdOriginalDocumentColors\0"
+    "CmdTogglePretendard\0"
     "\0";
 
 static i32 gCommandIds[] = {
@@ -657,6 +661,10 @@ static i32 gCommandIds[] = {
     CmdOpenFileWithSumatraFilePicker,
     CmdSelectCurrentPage,
     CmdZoomFitVisible,
+    CmdCaptureProblem,
+    CmdProblemSheet,
+    CmdOriginalDocumentColors,
+    CmdTogglePretendard,
 };
 
 SeqStrings gCommandDescriptions =
@@ -980,6 +988,10 @@ SeqStrings gCommandDescriptions =
     "Open File With SumatraPDF File Picker...\0"
     "Select Current Page\0"
     "Zoom: Fit Visible\0"
+    "문제 캡처\0"
+    "A4 문제 배치\0"
+    "원본 색상\0"
+    "글꼴 전환\0"
     "\0";
 
 SeqStrings gCommandAltDescs =

@@ -74,6 +74,9 @@ if not exist "%STAGING%\" mkdir "%STAGING%"
 copy /y "%WORK%\translations.txt" "%STAGING%\translations.txt" >nul || exit /b 1
 copy /y "%ROOT%\ext\marked.min.js" "%STAGING%\marked.min.js" >nul || exit /b 1
 copy /y "%ROOT%\ext\mermaid.min.js" "%STAGING%\mermaid.min.js" >nul || exit /b 1
+if not exist "%STAGING%\fonts\" mkdir "%STAGING%\fonts"
+copy /y "%ROOT%\src\gfx\fonts\Pretendard-Regular.ttf" "%STAGING%\fonts\Pretendard-Regular.ttf" >nul || exit /b 1
+copy /y "%ROOT%\src\gfx\fonts\Pretendard-LICENSE.txt" "%STAGING%\fonts\Pretendard-LICENSE.txt" >nul || exit /b 1
 
 REM base 14 (URW), CJK fallback (Droid), Charis SIL for EPUB, a few Noto for
 REM math / music / symbols / emoji. Not packed: NimbusBoxes, Source Han and the

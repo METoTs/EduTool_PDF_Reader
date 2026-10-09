@@ -46,6 +46,7 @@
 #include "GlobalHotkeys.h"
 #include "PagePosition.h"
 #include "CachedObjects.h"
+#include "EmbeddedResources.h"
 #include "AppSettings.h"
 
 // workaround for OnMenuExit
@@ -696,6 +697,17 @@ void FlushScheduledSaveSettings() {
 
 bool LoadSettings() {
     ReportIf(gSettings);
+    static HANDLE uiFontResource = nullptr;
+    if (!uiFontResource) {
+        int size = 0;
+        u8* data = GetEmbeddedFileData(StrL("fonts\\Pretendard-Regular.ttf"), &size);
+        DWORD count = 0;
+        if (data) {
+            uiFontResource = AddFontMemResourceEx(data, (DWORD)size, nullptr, &count);
+            logf("Pretendard embedded font: %d faces loaded\n", (int)count);
+            free(data);
+        }
+    }
 
     auto timeStart = TimeGet();
 
@@ -1060,8 +1072,15 @@ PlatformFont* GetAppFontForDpi(int dpi) {
     if (fonts->appFont) {
         return fonts->appFont;
     }
-    fonts->appFont = GetUserGuiFont(StrL("auto"), GetAppFontSizeForDpi(dpi));
+    fonts->appFont = GetUserGuiFont(gSettings->uIFontName, GetAppFontSizeForDpi(dpi));
     return fonts->appFont;
+}
+
+void SetAppUIFont(Str name) {
+    str::ReplaceWithCopy(&gSettings->uIFontName, name);
+    ResetCachedFonts();
+    ApplySettingsToOpenWindows();
+    ScheduleSaveSettings();
 }
 
 PlatformFont* GetAppFont() {
@@ -1087,7 +1106,7 @@ PlatformFont* GetAppBiggerFontForDpi(int dpi) {
     if (fonts->biggerAppFont) {
         return fonts->biggerAppFont;
     }
-    fonts->biggerAppFont = GetDefaultGuiFontOfSize(GetAppBiggerFontSizeForDpi(dpi));
+    fonts->biggerAppFont = GetUserGuiFont(gSettings->uIFontName, GetAppBiggerFontSizeForDpi(dpi));
     return fonts->biggerAppFont;
 }
 
@@ -1147,6 +1166,10 @@ PlatformFont* GetAppMenuFontForDpi(int dpi) {
     GetNonClientMetricsForDpiValue(dpi, &ncm);
     int fntSize = GetAppMenuFontSizeForDpi(dpi);
     ncm.lfMenuFont.lfHeight = -fntSize;
+    if (!str::EqI(gSettings->uIFontName, StrL("automatic")) && len(gSettings->uIFontName) > 0) {
+        wstr::BufSet(WStr(ncm.lfMenuFont.lfFaceName, dimof(ncm.lfMenuFont.lfFaceName)),
+                     ToWStrTemp(gSettings->uIFontName));
+    }
     fonts->appMenuFont = GetPlatformFont(CreateFontIndirectW(&ncm.lfMenuFont));
     return fonts->appMenuFont;
 }

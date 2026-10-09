@@ -336,6 +336,10 @@ const commandsRaw = [
     "CmdOpenFileWithSumatraFilePicker", "Open File With SumatraPDF File Picker...",
     "CmdSelectCurrentPage", "Select Current Page",
     "CmdZoomFitVisible", "Zoom: Fit Visible",
+    "CmdCaptureProblem", "문제 캡처",
+    "CmdProblemSheet", "A4 문제 배치",
+    "CmdOriginalDocumentColors", "원본 색상",
+    "CmdTogglePretendard", "글꼴 전환",
 ];
 
 // removed slots are dropped: nothing outside the generators should see them

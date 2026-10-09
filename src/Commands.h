@@ -329,8 +329,12 @@ enum {
     CmdOpenFileWithSumatraFilePicker = 523,
     CmdSelectCurrentPage = 524,
     CmdZoomFitVisible = 525,
+    CmdCaptureProblem = 526,
+    CmdProblemSheet = 527,
+    CmdOriginalDocumentColors = 528,
+    CmdTogglePretendard = 529,
 
-    CmdLast = 525,
+    CmdLast = 529,
     CmdFirstCustom = CmdLast + 100,
 
     // aliases, at the end to not mess ordering

@@ -178,6 +178,63 @@ bool PdfCreator::AddPageFromFzImage(fz_image* image, float imgDpi) const {
     return ok;
 }
 
+// Page dimensions and image positions are PDF points, measured from the top left.
+bool PdfCreator::AddPageFromImages(SizeF size, const Vec<PdfPageImage>& images) {
+    if (!ctx || !doc || size.dx <= 0 || size.dy <= 0) {
+        return false;
+    }
+    pdf_obj* resources = nullptr;
+    pdf_obj* page = nullptr;
+    fz_buffer* contents = nullptr;
+    fz_device* dev = nullptr;
+    fz_image* image = nullptr;
+    HBITMAP hbmp = nullptr;
+    bool ok = true;
+    fz_var(resources);
+    fz_var(page);
+    fz_var(contents);
+    fz_var(dev);
+    fz_var(image);
+    fz_var(hbmp);
+    fz_var(ok);
+    fz_try(ctx) {
+        fz_rect bounds = {0, 0, size.dx, size.dy};
+        dev = pdf_page_write(ctx, doc, bounds, &resources, &contents);
+        for (const PdfPageImage& placement : images) {
+            auto* bmp = placement.bitmap;
+            if (!bmp || bmp->GetHBITMAP((Gdiplus::ARGB)Gdiplus::Color::White, &hbmp) != Gdiplus::Ok) {
+                fz_throw(ctx, FZ_ERROR_GENERIC, "Cannot read sheet image");
+            }
+            image = render_to_pixmap(ctx, hbmp, Size((int)bmp->GetWidth(), (int)bmp->GetHeight()));
+            DeleteObject(hbmp);
+            hbmp = nullptr;
+            RectF r = placement.bounds;
+            fz_matrix ctm = {r.dx, 0, 0, r.dy, r.x, r.y};
+            fz_fill_image(ctx, dev, image, ctm, 1.0f, fz_default_color_params);
+            fz_drop_image(ctx, image);
+            image = nullptr;
+        }
+        fz_close_device(ctx, dev);
+        page = pdf_add_page(ctx, doc, bounds, 0, resources, contents);
+        pdf_insert_page(ctx, doc, -1, page);
+    }
+    fz_always(ctx) {
+        if (hbmp) {
+            DeleteObject(hbmp);
+        }
+        fz_drop_image(ctx, image);
+        fz_drop_device(ctx, dev);
+        pdf_drop_obj(ctx, page);
+        pdf_drop_obj(ctx, resources);
+        fz_drop_buffer(ctx, contents);
+    }
+    fz_catch(ctx) {
+        fz_report_error(ctx);
+        ok = false;
+    }
+    return ok;
+}
+
 static bool AddPageFromHBITMAP(PdfCreator* c, HBITMAP hbmp, Size size, float imgDpi) {
     if (!c->ctx || !c->doc) {
         return false;

@@ -37,6 +37,7 @@ struct TocItem;
 struct FindBarWnd;
 struct FindWindowWnd;
 struct ToolbarVirt;
+struct ProblemSheet;
 
 constexpr int kMaxKeyboardLinkHintLength = 9;
 
@@ -209,6 +210,7 @@ struct AnnotPlacement {
 /* Describes information related to one window with (optional) a document
    on the screen */
 struct MainWindow { // NOLINT(clang-analyzer-optin.performance.Padding)
+    ProblemSheet* problemSheet = nullptr;
     explicit MainWindow(HWND hwnd);
     MainWindow(const MainWindow&) = delete;
     MainWindow& operator=(const MainWindow&) = delete;

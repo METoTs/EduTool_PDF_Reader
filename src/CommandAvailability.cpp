@@ -93,6 +93,8 @@ static UINT_PTR gNoDocWhitelist[] = {
     CmdDebugCorruptMemory,
     CmdScreenshot,
     CmdPasteClipboardImage,
+    CmdProblemSheet,
+    CmdTogglePretendard,
     CmdTabGroupRestore,
     CmdSetScreenshotHotkey,
     CmdStopReadAloud,
@@ -606,6 +608,12 @@ CommandVisibility GetCommandVisibility(int cmdId, const AppCommandCtx& ctx, Comm
 
     if (!ctx.isDocLoaded) {
         return CommandVisibility::Hide;
+    }
+
+    if (cmdId == CmdCaptureProblem) {
+        bool canCapture = ctx.isPdf && HasPermission(Perm::CopySelection) && ctx.tab && ctx.tab->AsFixed() &&
+                          ctx.tab->AsFixed()->GetEngine()->AllowsCopyingText();
+        return canCapture ? CommandVisibility::Show : MapForSurface(CommandVisibility::Disable, surface);
     }
 
     if (cmdId == CmdNavigateThumbnail && !ctx.isFixedPage) {

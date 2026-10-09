@@ -6,6 +6,11 @@ struct fz_image;
 struct pdf_document;
 enum class DocProp : u8;
 
+struct PdfPageImage {
+    Gdiplus::Bitmap* bitmap = nullptr;
+    RectF bounds;
+};
+
 class PdfCreator {
   public:
     fz_context* ctx = nullptr;
@@ -17,6 +22,7 @@ class PdfCreator {
     bool AddPageFromFzImage(fz_image* image, float imgDpi = 0) const;
     bool AddPageFromGdiplusBitmap(Gdiplus::Bitmap* bmp, float imgDpi = 0);
     bool AddPageFromImageData(Str data, float imgDpi = 0) const;
+    bool AddPageFromImages(SizeF size, const Vec<PdfPageImage>& images);
 
     bool SetProperty(DocProp prop, Str value) const;
     bool CopyProperties(EngineBase* engine) const;

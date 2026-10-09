@@ -1232,6 +1232,15 @@ export function sendText(hwnd: number, text: string): void {
   sendMessage(hwnd, WM_SETTEXT, 0, ptr(buf));
 }
 
+// Character messages notify native file dialogs; WM_SETTEXT only changes their display.
+export function typeControlText(hwnd: number, text: string): void {
+  const EM_SETSEL = 0x00b1;
+  const VK_BACK = 0x08;
+  sendMessage(hwnd, EM_SETSEL, 0, -1);
+  sendMessage(hwnd, WM_CHAR, VK_BACK, 0);
+  for (let i = 0; i < text.length; i++) sendMessage(hwnd, WM_CHAR, text.charCodeAt(i), 0);
+}
+
 // PNG encoder CLSID {557CF406-1A04-11D3-9A73-0000F81EF32E}
 const PNG_ENCODER_CLSID = new Uint8Array([
   0x06, 0xf4, 0x7c, 0x55, 0x04, 0x1a, 0xd3, 0x11, 0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e,

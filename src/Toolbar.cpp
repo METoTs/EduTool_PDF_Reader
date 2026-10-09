@@ -92,6 +92,11 @@ static ToolbarButtonInfo gToolbarButtons[] = {
     {gIconSearch, CmdFindFirst, TrN("Find")},
     {nullptr, 0, {}}, // separator
     {gIconEditAnnotations, CmdToggleEditPDF, TrN("Edit PDF")},
+    {nullptr, 0, {}},
+    {nullptr, CmdCaptureProblem, StrL("문제 캡처"), {}, true},
+    {nullptr, CmdProblemSheet, StrL("A4 배치"), {}, true},
+    {nullptr, CmdOriginalDocumentColors, StrL("원본 색상"), {}, true},
+    {nullptr, CmdTogglePretendard, StrL("글꼴 전환"), {}, true},
 };
 // unicode chars: https://www.compart.com/en/unicode/U+25BC
 
@@ -1272,9 +1277,10 @@ static void ApplyToolbarItemColors(VirtCtrl* w) {
         return;
     }
     if (auto* b = AsVirtButton(w)) {
-        // a toolbar button is a label that highlights on hover, not a box
-        b->SetColor(kColBtnBg, kColorTransparent);
-        b->SetColor(kColBtnBorder, kColorTransparent);
+        bool sheetButton = w->id == CmdCaptureProblem || w->id == CmdProblemSheet ||
+                           w->id == CmdOriginalDocumentColors || w->id == CmdTogglePretendard;
+        b->SetColor(kColBtnBg, sheetButton ? sel : kColorTransparent);
+        b->SetColor(kColBtnBorder, sheetButton ? TbTextColor() : kColorTransparent);
         b->SetColor(kColBtnBgHover, hover);
         b->SetColor(kColBtnText, TbTextColor());
         b->SetColor(kColBtnTextDisabled, TbDisabledColor());
@@ -3323,6 +3329,9 @@ static void BuildToolbarLayout(MainWindow* win) {
             w = MakeToolbarSeparator(tb->rowDy);
         } else if (bi.isText) {
             auto* b = new VirtButton(noTranslate ? bi.toolTip : trans::GetTranslation(bi.toolTip), tb->platformFont);
+            if (bi.cmdId == CmdOriginalDocumentColors && gSettings->originalDocumentColors) {
+                b->SetText(StrL("원본 색상 ✓"));
+            }
             b->isRtl = box->rtl;
             b->textPadding = {cyPad, iconPad, cyPad, iconPad};
             w = b;
@@ -3335,8 +3344,8 @@ static void BuildToolbarLayout(MainWindow* win) {
             ib->pixmapDisabled = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, dis, TbBgColor());
             w = ib;
         }
-        ApplyToolbarItemColors(w);
         w->id = bi.cmdId;
+        ApplyToolbarItemColors(w);
         if (bi.toolTip) {
             bool translate = !noTranslate && !bi.isText;
             w->SetTooltip(ToolbarTipTemp(bi.cmdId, bi.toolTip, translate));
@@ -3345,7 +3354,12 @@ static void BuildToolbarLayout(MainWindow* win) {
             w->onClick = MkFunc1(OnToolbarButtonClicked, win);
         }
         VecAppend(tb->items, w);
-        box->AddChild(w);
+        if (bi.cmdId == CmdCaptureProblem || bi.cmdId == CmdProblemSheet || bi.cmdId == CmdOriginalDocumentColors ||
+            bi.cmdId == CmdTogglePretendard) {
+            box->AddChild(new Padding(w, Insets{0, DpiScale(kButtonSpacingX), 0, 0}));
+        } else {
+            box->AddChild(w);
+        }
     }
 
     auto* annotationBox = new HBox();
@@ -3460,7 +3474,7 @@ void CreateToolbar(MainWindow* win) {
     if (newSize > maxFontSize) {
         newSize = maxFontSize;
     }
-    tb->platformFont = GetDefaultGuiFontOfSize(newSize);
+    tb->platformFont = GetUserGuiFont(gSettings->uIFontName, newSize);
     win->toolbarVirt = tb;
     win->hwndToolbar = host->native;
     host->SetFont(tb->platformFont);

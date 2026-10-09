@@ -450,17 +450,17 @@ const fixedPageUI: Field[] = [
   field("Grayscale", Bool, false, "if true, render document pages in grayscale. Toggle with CmdToggleGrayscale").ver(
     "3.7",
   ),
-  field("TextColor", Color, rgb(0x00, 0x00, 0x00), "color used instead of black for the document's text"),
+  field("TextColor", Color, rgb(0xff, 0xff, 0xff), "color used instead of black for the document's text"),
   field(
     "BackgroundColor",
     Color,
-    rgb(0xff, 0xff, 0xff),
+    rgb(0x09, 0x3b, 0x22),
     "color used instead of white for the document's page background",
   ),
   field(
     "SelectionColor",
     Color,
-    rgb(0xff, 0xff, 0x00),
+    rgb(0xf5, 0xfc, 0x0c),
     "color value for the text selection rectangle (also used to highlight found text). " +
       "Use an #aarrggbb value to control opacity: a smaller alpha (e.g. #40ffff00) makes the " +
       "selection more transparent so the selected text stays crisp; #rrggbb uses the default opacity",
@@ -1734,6 +1734,13 @@ const globalPrefs: Field[] = [
     "overrides the font size used for menus, toolbar and dialogs, in pixels; 0 means the " +
       "Windows default. Not scaled by the display scaling",
   ).ver("3.6"),
+  field("UIFontName", Str, "Pretendard", "font family for the application UI; automatic uses the Windows default"),
+  field(
+    "OriginalDocumentColors",
+    Bool,
+    false,
+    "show original document colors without recoloring, inversion or grayscale",
+  ),
   field(
     "DisableAntiAlias",
     Bool,
@@ -1921,7 +1928,7 @@ const globalPrefs: Field[] = [
       "a whitespace separated list of passwords to try when opening a password protected document " +
         "(passwords containing spaces must be quoted)",
     ),
-  field("UiLanguage", Str, null, "ISO code of the current UI language").doc(
+  field("UiLanguage", Str, "kr", "ISO code of the current UI language").doc(
     "[ISO code](langs.html) of the current UI language",
   ),
   field("VersionToSkip", Str, null, "SumatraPDF won't offer to update to this version again"),

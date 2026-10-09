@@ -1013,6 +1013,10 @@ static Color ThemePageRenderColorsNoInvert(Color& bg) {
 }
 
 Color ThemePageRenderColors(Color& bg) {
+    if (gSettings && gSettings->originalDocumentColors) {
+        bg = kColWhite;
+        return kColBlack;
+    }
     Color text = ThemePageRenderColorsNoInvert(bg);
     if (!gInvertPageColors) {
         return text;
@@ -1223,7 +1227,8 @@ bool ThemeColorizeControls() {
     if (gCurrentTheme->colorizeControls) {
         return true;
     }
-    return !IsMenuFontSizeDefault();
+    return !IsMenuFontSizeDefault() ||
+           (gSettings && len(gSettings->uIFontName) > 0 && !str::EqI(gSettings->uIFontName, StrL("automatic")));
 }
 
 // The colors Windows draws its own UI in. The default theme defers to them so
