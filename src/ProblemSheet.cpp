@@ -2,6 +2,7 @@
    License: GPLv3 */
 
 #include "base/Base.h"
+#include "base/ByteReaderWriter.h"
 #include "base/File.h"
 #include "base/Pixmap.h"
 #include "base/GdiPlusUtil.h"
@@ -22,6 +23,8 @@
 #include "SumatraConfig.h"
 #include "DocProperties.h"
 #include "PdfCreator.h"
+#include "ImageReader.h"
+#include "PngOptimizer.h"
 #include "Version.h"
 #include "ProblemSheet.h"
 
@@ -41,6 +44,12 @@ constexpr int kSheetBottom = 58;
 constexpr WCHAR kSheetClass[] = L"EduToolProblemSheet";
 constexpr WCHAR kCaptureClass[] = L"EduToolProblemCapture";
 
+constexpr Str kSheetProjectMagic = StrL("EduToolSheet");
+constexpr u32 kSheetProjectVersion = 1;
+constexpr i64 kMaxProjectFileBytes = kMaxSheetBytes * 2;
+constexpr int kProjectClipHeader = 24;
+constexpr float kSheetCoordTolerance = 0.01f;
+
 enum SheetButton {
     SheetReturn = 100,
     SheetSave,
@@ -55,6 +64,8 @@ enum SheetButton {
     SheetAddPage,
     SheetConfirm,
     SheetReposition,
+    SheetProjectSave,
+    SheetProjectOpen,
 };
 
 enum class PlacementMode {
@@ -109,11 +120,137 @@ struct ProblemSheet {
     PlacementMode mode = PlacementMode::Ready;
     bool dirty = false;
     i64 bytes = 0;
+    Str projectPath;
 };
 
 static LRESULT CALLBACK SheetWndProc(HWND, UINT, WPARAM, LPARAM);
 static LRESULT CALLBACK CaptureWndProc(HWND, UINT, WPARAM, LPARAM);
 static void CloseCapture(ProblemSheet*);
+
+static void ClearSheetClips(ProblemSheet* s) {
+    for (SheetClip& clip : s->clips) {
+        delete clip.bitmap;
+        delete clip.preview;
+    }
+    VecReset(s->clips);
+    s->bytes = 0;
+}
+
+static void WriteSheetFloat(ByteWriterLE& out, float value) {
+    u32 bits;
+    memcpy(&bits, &value, sizeof(bits));
+    out.Write32(bits);
+}
+
+static float ReadSheetFloat(ByteReader& in) {
+    u32 bits = in.UInt32LE();
+    float value;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+// Embed lossless captures so projects remain editable without the source PDF.
+static bool WriteSheetProject(ProblemSheet* s, Str path) {
+    ByteWriterLE out;
+    out.d.Append(kSheetProjectMagic);
+    out.Write32(kSheetProjectVersion);
+    out.Write32(s->pages);
+    out.Write32(s->page);
+    out.Write32(len(s->clips));
+    for (const SheetClip& clip : s->clips) {
+        Pixmap* px = PixmapFromGdiplus(clip.bitmap);
+        Str png = EncodePngFromPixmap(px);
+        FreePixmap(px);
+        if (len(png) == 0 || (i64)out.Size() + kProjectClipHeader + len(png) > kMaxProjectFileBytes) {
+            str::Free(png);
+            return false;
+        }
+        out.Write32(clip.page);
+        WriteSheetFloat(out, clip.rect.x);
+        WriteSheetFloat(out, clip.rect.y);
+        WriteSheetFloat(out, clip.rect.dx);
+        WriteSheetFloat(out, clip.rect.dy);
+        out.Write32(len(png));
+        out.d.Append(png);
+        str::Free(png);
+    }
+    TempStr temp = fmt("%s.edutool-project-%d.tmp", path, (int)GetCurrentProcessId());
+    bool ok = file::WriteFile(temp, out.AsByteSlice());
+    if (ok) {
+        ok = MoveFileExW(ToWStrTemp(temp).s, ToWStrTemp(path).s, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) !=
+             0;
+    }
+    if (!ok) {
+        file::Delete(temp);
+    }
+    return ok;
+}
+
+static bool ParseSheetProject(ProblemSheet* s, Str data) {
+    if (!str::StartsWith(data, kSheetProjectMagic)) {
+        return false;
+    }
+    ByteReader in(data);
+    in.Skip(len(kSheetProjectMagic));
+    u32 version = in.UInt32LE();
+    u32 pages = in.UInt32LE();
+    u32 page = in.UInt32LE();
+    u32 count = in.UInt32LE();
+    if (!in.IsOk() || version != kSheetProjectVersion || pages == 0 || pages > kMaxSheetPages || page >= pages ||
+        count > (u32)(len(data) - in.Offset()) / kProjectClipHeader) {
+        return false;
+    }
+    s->pages = (int)pages;
+    s->page = (int)page;
+    for (u32 i = 0; i < count; i++) {
+        u32 clipPage = in.UInt32LE();
+        RectF r;
+        r.x = ReadSheetFloat(in);
+        r.y = ReadSheetFloat(in);
+        r.dx = ReadSheetFloat(in);
+        r.dy = ReadSheetFloat(in);
+        u32 size = in.UInt32LE();
+        if (!in.IsOk() || clipPage >= pages || !isfinite(r.x) || !isfinite(r.y) || !isfinite(r.dx) || !isfinite(r.dy) ||
+            r.x < 0 || r.y < 0 || r.dx <= 0 || r.dy <= 0 || r.dx > kSheetWidth || r.dy > kSheetHeight ||
+            r.x > kSheetWidth || r.y > kSheetHeight || r.x + r.dx > kSheetWidth + kSheetCoordTolerance ||
+            r.y + r.dy > kSheetHeight + kSheetCoordTolerance || size == 0 || size > (u32)(len(data) - in.Offset())) {
+            return false;
+        }
+        Str png(data.s + in.Offset(), (int)size);
+        FileTypeInfo info = GuessFileInfoFromData(png);
+        i64 pixels = (i64)info.imageDx * info.imageDy;
+        bool valid = info.ft == FileType::Png && info.hasImageSize && info.imageDx > 0 && info.imageDy > 0 &&
+                     pixels <= kMaxCapturePixels && s->bytes + pixels * 4 <= kMaxSheetBytes;
+        FreeFileTypeInfo(&info);
+        if (!valid) {
+            return false;
+        }
+        Pixmap* px = PixmapFromData(png);
+        if (!px || px->width != info.imageDx || px->height != info.imageDy) {
+            FreePixmap(px);
+            return false;
+        }
+        Gdiplus::Bitmap* bitmap = NewGdiplusBitmapFromPixmap(px);
+        if (!bitmap) {
+            return false;
+        }
+        VecAppend(s->clips, {bitmap, r, (int)clipPage, false, pixels * 4});
+        s->bytes += pixels * 4;
+        in.Skip((int)size);
+    }
+    return in.IsOk() && in.Offset() == len(data);
+}
+
+static bool ReadSheetProject(ProblemSheet* s, Str path) {
+    file::Mapping mapping;
+    if (!file::MemoryMap(path, &mapping)) {
+        return false;
+    }
+    bool ok = mapping.size > 0 && mapping.size <= kMaxProjectFileBytes &&
+              ParseSheetProject(s, Str((char*)mapping.data, (int)mapping.size));
+    file::MemoryUnmap(&mapping);
+    return ok;
+}
 
 static void SheetMessage(ProblemSheet* s, const WCHAR* text) {
     MessageBoxW(s->hwnd && IsWindowVisible(s->hwnd) ? s->hwnd : s->win->hwndFrame, text, L"EduTool_PDF", MB_OK);
@@ -168,6 +305,7 @@ static void SheetChanged(ProblemSheet* s) {
     EnableWindow(GetDlgItem(s->hwnd, SheetPrevious), s->page > 0);
     EnableWindow(GetDlgItem(s->hwnd, SheetNext), s->page + 1 < s->pages);
     EnableWindow(GetDlgItem(s->hwnd, SheetSave), len(s->clips) > 0 && s->pending < 0);
+    EnableWindow(GetDlgItem(s->hwnd, SheetProjectSave), s->pending < 0);
     InvalidateRect(s->hwnd, nullptr, FALSE);
 }
 
@@ -333,9 +471,107 @@ static bool SaveSheet(ProblemSheet* s) {
         SheetMessage(s, L"PDF를 저장하지 못했습니다. 저장 경로와 파일 사용 여부를 확인해 주세요.");
         return false;
     }
+    SheetChanged(s);
+    return true;
+}
+
+static bool SaveSheetProject(ProblemSheet* s) {
+    if (!CanAccessDisk()) {
+        return false;
+    }
+    if (s->pending >= 0) {
+        SheetMessage(s, L"배치 중인 캡처의 위치를 O 버튼으로 먼저 확정해 주세요.");
+        return false;
+    }
+    WCHAR path[MAX_PATH] = L"EduTool_문제지.edusheet";
+    if (len(s->projectPath) > 0) {
+        wcscpy_s(path, ToWStrTemp(s->projectPath).s);
+    }
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = s->hwnd && IsWindowVisible(s->hwnd) ? s->hwnd : s->win->hwndFrame;
+    ofn.lpstrFile = path;
+    ofn.nMaxFile = dimof(path);
+    ofn.lpstrFilter = L"EduTool 문제지 프로젝트 (*.edusheet)\0*.edusheet\0\0";
+    ofn.lpstrDefExt = L"edusheet";
+    ofn.lpstrTitle = L"문제지 프로젝트 저장";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetSaveFileNameW(&ofn)) {
+        return false;
+    }
+    TempStr dest = ToUtf8Temp(path);
+    if (!str::EqI(path::GetExtTemp(dest), StrL(".edusheet"))) {
+        SheetMessage(s, L"프로젝트는 .edusheet 확장자로 저장해 주세요.");
+        return false;
+    }
+    for (MainWindow* win : gWindows) {
+        for (WindowTab* tab : win->Tabs()) {
+            if (path::IsSame(tab->filePath, dest)) {
+                SheetMessage(s, L"열려 있는 문서와 다른 이름으로 저장해 주세요.");
+                return false;
+            }
+        }
+    }
+    if (!WriteSheetProject(s, dest)) {
+        SheetMessage(s, L"프로젝트를 저장하지 못했습니다. 저장 경로와 파일 사용 여부를 확인해 주세요.");
+        return false;
+    }
+    str::ReplaceWithCopy(&s->projectPath, dest);
     s->dirty = false;
     SheetChanged(s);
     return true;
+}
+
+static bool MaybeSaveSheetProject(ProblemSheet* s) {
+    if (!s->dirty) {
+        return true;
+    }
+    HWND owner = s->hwnd && IsWindowVisible(s->hwnd) ? s->hwnd : s->win->hwndFrame;
+    int answer =
+        MessageBoxW(owner, L"변경한 문제지 프로젝트를 저장할까요?\nPDF 출력만으로는 배치를 다시 편집할 수 없습니다.",
+                    L"EduTool_PDF", MB_YESNOCANCEL | MB_ICONQUESTION);
+    return answer == IDNO || (answer == IDYES && SaveSheetProject(s));
+}
+
+static void OpenSheetProject(ProblemSheet* s) {
+    if (!CanAccessDisk()) {
+        return;
+    }
+    WCHAR path[MAX_PATH] = {};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = s->hwnd && IsWindowVisible(s->hwnd) ? s->hwnd : s->win->hwndFrame;
+    ofn.lpstrFile = path;
+    ofn.nMaxFile = dimof(path);
+    ofn.lpstrFilter = L"EduTool 문제지 프로젝트 (*.edusheet)\0*.edusheet\0\0";
+    ofn.lpstrTitle = L"문제지 프로젝트 열기";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&ofn)) {
+        return;
+    }
+    // Replace the current layout only after the entire project has been validated.
+    ProblemSheet loaded;
+    if (!ReadSheetProject(&loaded, ToUtf8Temp(path))) {
+        ClearSheetClips(&loaded);
+        SheetMessage(s, L"프로젝트를 열지 못했습니다. 파일이 손상되었거나 지원하지 않는 형식 또는 크기입니다.");
+        return;
+    }
+    if (!MaybeSaveSheetProject(s)) {
+        ClearSheetClips(&loaded);
+        return;
+    }
+    ClearSheetClips(s);
+    s->clips = loaded.clips;
+    str::ReplaceWithCopy(&s->projectPath, ToUtf8Temp(path));
+    s->bytes = loaded.bytes;
+    s->pages = loaded.pages;
+    s->page = loaded.page;
+    s->pending = -1;
+    s->resizing = -1;
+    s->mode = PlacementMode::Ready;
+    VecReset(s->dragRects);
+    s->dirty = false;
+    SheetChanged(s);
 }
 
 static void SetSheetPage(ProblemSheet* s, int page) {
@@ -359,6 +595,12 @@ static void SheetCommand(ProblemSheet* s, int command) {
             break;
         case SheetSave:
             SaveSheet(s);
+            break;
+        case SheetProjectSave:
+            SaveSheetProject(s);
+            break;
+        case SheetProjectOpen:
+            OpenSheetProject(s);
             break;
         case SheetVertical:
             AlignClips(s, SheetAxis::Vertical);
@@ -423,7 +665,7 @@ static void RefreshSheetFont(ProblemSheet* s) {
         str::EqI(gSettings->uIFontName, StrL("automatic")) ? L"맑은 고딕" : ToWStrTemp(gSettings->uIFontName).s;
     s->font = CreateFontW(-DpiScale(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                           CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face);
-    for (int id = SheetReturn; id <= SheetReposition; id++) {
+    for (int id = SheetReturn; id <= SheetProjectOpen; id++) {
         SendMessageW(GetDlgItem(s->hwnd, id), WM_SETFONT, (WPARAM)s->font, TRUE);
     }
     DeleteObject(old);
@@ -431,7 +673,9 @@ static void RefreshSheetFont(ProblemSheet* s) {
 
 static void LayoutSheet(ProblemSheet* s) {
     Rect client = HwndClientRect(s->hwnd);
-    constexpr int widths[] = {116, 100, 92, 92, 88, 64, 64, 64};
+    constexpr int ids[] = {SheetReturn,     SheetSave,      SheetProjectSave, SheetProjectOpen, SheetVertical,
+                           SheetHorizontal, SheetSelectAll, SheetSmaller,     SheetLarger,      SheetDelete};
+    constexpr int widths[] = {116, 100, 112, 112, 92, 92, 88, 64, 64, 64};
     int x = DpiScale(12);
     int y = DpiScale(10);
     int height = DpiScale(30);
@@ -441,7 +685,7 @@ static void LayoutSheet(ProblemSheet* s) {
             x = DpiScale(12);
             y += DpiScale(34);
         }
-        MoveWindow(GetDlgItem(s->hwnd, SheetReturn + i), x, y, width, height, TRUE);
+        MoveWindow(GetDlgItem(s->hwnd, ids[i]), x, y, width, height, TRUE);
         x += width + DpiScale(4);
     }
     y = client.dy - DpiScale(42);
@@ -659,6 +903,8 @@ static LRESULT CALLBACK SheetWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             }
             s->confirm = SheetButtonCreate(s, SheetConfirm, L"O 고정");
             s->reposition = SheetButtonCreate(s, SheetReposition, L"X 재배치");
+            SheetButtonCreate(s, SheetProjectSave, L"프로젝트 저장");
+            SheetButtonCreate(s, SheetProjectOpen, L"프로젝트 열기");
             LayoutSheet(s);
             return 0;
         }
@@ -1019,16 +1265,7 @@ bool ProblemSheetTranslate(MSG& msg) {
 
 bool MaybeSaveProblemSheet(MainWindow* win) {
     ProblemSheet* s = win->problemSheet;
-    if (!s || !s->dirty) {
-        return true;
-    }
-    int answer =
-        MessageBoxW(win->hwndFrame, L"작성한 A4 문제지를 PDF로 저장할까요?\n저장하지 않으면 배치 내용이 사라집니다.",
-                    L"EduTool_PDF", MB_YESNOCANCEL | MB_ICONQUESTION);
-    if (answer == IDCANCEL) {
-        return false;
-    }
-    return answer == IDNO || SaveSheet(s);
+    return !s || MaybeSaveSheetProject(s);
 }
 
 void DestroyProblemSheet(MainWindow* win) {
@@ -1042,10 +1279,8 @@ void DestroyProblemSheet(MainWindow* win) {
     if (s->hwnd) {
         DestroyWindow(s->hwnd);
     }
-    for (SheetClip& clip : s->clips) {
-        delete clip.bitmap;
-        delete clip.preview;
-    }
+    ClearSheetClips(s);
+    str::Free(s->projectPath);
     delete s;
     win->problemSheet = nullptr;
 }
