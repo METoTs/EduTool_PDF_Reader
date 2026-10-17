@@ -52,6 +52,7 @@
 #include "SvgIcons.h"
 #include "Theme.h"
 #include "ReadAloud.h"
+#include "ProblemSheet.h"
 #include "Toolbar.h"
 
 // https://docs.microsoft.com/en-us/windows/win32/controls/toolbar-control-reference
@@ -654,6 +655,7 @@ static void SetPdfAnnotationsToolbarVisible(MainWindow* win, bool visible) {
 // TODO: this is called too often
 // TODO: also set checked state instead of calling SetToolbarButtonCheckedState() all over
 void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
+    RefreshPaperWorkspace(win);
     int n = TotalButtonsCount();
     bool visibilityChanged = false;
     // One command ctx for the whole pass. Building it per button used to call
@@ -857,7 +859,7 @@ static int ToolbarModeForWindow(MainWindow* win) {
 }
 
 bool ShouldShowToolbar(MainWindow* win) {
-    if (win->presentation || win->isQuickLook) {
+    if (win->presentation || win->isQuickLook || UsePaperWorkspace(win)) {
         return false;
     }
     int mode = ToolbarModeForWindow(win);
@@ -865,7 +867,7 @@ bool ShouldShowToolbar(MainWindow* win) {
 }
 
 bool ShouldOverlayToolbar(MainWindow* win) {
-    if (win->presentation || win->isQuickLook) {
+    if (win->presentation || win->isQuickLook || UsePaperWorkspace(win)) {
         return false;
     }
     if (ToolbarModeForWindow(win) != kToolbarOverlay) {
@@ -1115,6 +1117,7 @@ void UpdateToolbarState(MainWindow* win) {
 }
 
 void UpdateToolbarPageText(MainWindow* win, int pageCount, bool updateOnly) {
+    RefreshPaperWorkspace(win);
     VirtHost* host = ToolbarHost(win);
     if (!host) {
         return;

@@ -65,6 +65,7 @@
 #include "Translations.h"
 
 #include "RefHover.h"
+#include "ProblemSheet.h"
 #include "Canvas.h"
 #include "SumatraLog.h"
 
@@ -3752,6 +3753,9 @@ static bool DrawDocument(MainWindow* win, HDC hdc, Rect rcArea) {
     bool isPdf = engine->kind == kindEngineMupdf && str::EqI(engine->defaultExt, StrL(".pdf"));
     Color colDocBg;
     Color colDocTxt = ThemeDocumentColors(colDocBg);
+    if (UsePaperWorkspace(win)) {
+        colDocBg = PaperWorkspaceCanvasColor();
+    }
     if (isImage) {
         colDocBg = 0x0;
         colDocTxt = 0xffffff;

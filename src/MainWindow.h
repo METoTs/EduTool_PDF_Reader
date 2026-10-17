@@ -558,6 +558,7 @@ struct MainWindow { // NOLINT(clang-analyzer-optin.performance.Padding)
             bool aiChatVisible = false;
             int aiChatDx = 0;
             bool sidebarOnRight = false;
+            bool paperWorkspace = false;
         };
         Layout layout;    // last applied layout state
         Rect lastFrameRc; // previous frame client size; a change skips WM_SETREDRAW

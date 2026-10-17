@@ -8,3 +8,8 @@ void ShowProblemSheet(MainWindow*);
 void DestroyProblemSheet(MainWindow*);
 bool MaybeSaveProblemSheet(MainWindow*);
 bool ProblemSheetTranslate(MSG&);
+bool UsePaperWorkspace(MainWindow*);
+HWND GetPaperWorkspace(MainWindow*);
+void LayoutPaperWorkspace(MainWindow*);
+void RefreshPaperWorkspace(MainWindow*);
+Color PaperWorkspaceCanvasColor();

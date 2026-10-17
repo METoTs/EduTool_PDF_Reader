@@ -26,6 +26,9 @@
 #include "ImageReader.h"
 #include "PngOptimizer.h"
 #include "Version.h"
+#include "Commands.h"
+#include "Theme.h"
+#include "Toolbar.h"
 #include "ProblemSheet.h"
 
 constexpr float kPointsPerInch = 72.f;
@@ -39,11 +42,14 @@ constexpr i64 kMaxCapturePixels = 24000000;
 constexpr i64 kMaxSheetBytes = 256LL * 1024 * 1024;
 constexpr int kMaxSheetPages = 200;
 constexpr int kMinCaptureSize = 6;
-constexpr int kSheetTop = 102;
-constexpr int kSheetBottom = 58;
+constexpr int kSheetBottom = 62;
 constexpr WCHAR kSheetClass[] = L"EduToolProblemSheet";
 constexpr WCHAR kCaptureClass[] = L"EduToolProblemCapture";
-
+constexpr WCHAR kWorkspaceClass[] = L"EduToolPaperWorkspace";
+constexpr int kWorkspaceGap = 18;
+constexpr int kWorkspaceRail = 58;
+constexpr int kWorkspaceHeader = 138;
+constexpr int kWorkspaceFooter = 36;
 constexpr Str kSheetProjectMagic = StrL("EduToolSheet");
 constexpr u32 kSheetProjectVersion = 1;
 constexpr i64 kMaxProjectFileBytes = kMaxSheetBytes * 2;
@@ -66,6 +72,17 @@ enum SheetButton {
     SheetReposition,
     SheetProjectSave,
     SheetProjectOpen,
+    SheetCapture,
+    WorkspaceReader,
+    WorkspaceStudio,
+    WorkspaceOpen,
+    WorkspaceMore,
+    WorkspacePrevious,
+    WorkspaceNext,
+    WorkspaceZoomOut,
+    WorkspaceZoomIn,
+    WorkspaceFit,
+    WorkspacePage,
 };
 
 enum class PlacementMode {
@@ -90,10 +107,20 @@ struct SheetClip {
 struct ProblemSheet {
     MainWindow* win = nullptr;
     HWND hwnd = nullptr;
+    HWND workspace = nullptr;
+    bool studio = false;
+    bool workspaceActive = false;
+    Rect sourceRect;
+    Rect sheetRect;
+    Rect documentRect;
+    int paperTop = 142;
     HWND capture = nullptr;
     HWND confirm = nullptr;
     HWND reposition = nullptr;
     HFONT font = nullptr;
+    HFONT titleFont = nullptr;
+    int fontDpi = 0;
+    Str fontName;
     HBITMAP backdrop = nullptr;
     HDC paintDC = nullptr;
     HBITMAP paintBitmap = nullptr;
@@ -126,6 +153,106 @@ struct ProblemSheet {
 static LRESULT CALLBACK SheetWndProc(HWND, UINT, WPARAM, LPARAM);
 static LRESULT CALLBACK CaptureWndProc(HWND, UINT, WPARAM, LPARAM);
 static void CloseCapture(ProblemSheet*);
+static LRESULT CALLBACK WorkspaceWndProc(HWND, UINT, WPARAM, LPARAM);
+static void LayoutWorkspace(ProblemSheet*);
+
+struct WorkspaceColors {
+    COLORREF background, panel, canvas, text, muted, edge, accent, soft;
+};
+
+static WorkspaceColors PaperColors() {
+    if (ThemeUsesHighContrastColors()) {
+        return {SysWindowBgColor(),   SysWindowBgColor(),   SysWindowBgColor(),    SysWindowTextColor(),
+                SysWindowTextColor(), SysWindowTextColor(), SysHighlightBgColor(), SysHighlightBgColor()};
+    }
+    if (IsLightColor(ThemeWindowBackgroundColor())) {
+        return {RGB(246, 247, 250), RGB(252, 252, 253), RGB(237, 240, 245), RGB(41, 44, 55),
+                RGB(102, 109, 125), RGB(225, 228, 237), RGB(105, 88, 222),  RGB(238, 235, 254)};
+    }
+    return {RGB(21, 23, 30),    RGB(28, 30, 39), RGB(36, 40, 50),   RGB(235, 237, 245),
+            RGB(167, 174, 192), RGB(48, 52, 64), RGB(105, 88, 222), RGB(48, 42, 74)};
+}
+
+Color PaperWorkspaceCanvasColor() {
+    return PaperColors().canvas;
+}
+
+static Gdiplus::Color PaperColor(COLORREF color) {
+    return Gdiplus::Color(255, GetRValue(color), GetGValue(color), GetBValue(color));
+}
+
+static void PaperRoundRect(HDC dc, Rect r, COLORREF fill, COLORREF edge, int radius) {
+    if (r.IsEmpty()) {
+        return;
+    }
+    Gdiplus::Graphics g(dc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    float d = (float)std::min(DpiScale(radius * 2), std::min(r.dx, r.dy));
+    Gdiplus::GraphicsPath path;
+    path.AddArc((float)r.x, (float)r.y, d, d, 180, 90);
+    path.AddArc(r.Right() - d - 1, (float)r.y, d, d, 270, 90);
+    path.AddArc(r.Right() - d - 1, r.Bottom() - d - 1, d, d, 0, 90);
+    path.AddArc((float)r.x, r.Bottom() - d - 1, d, d, 90, 90);
+    path.CloseFigure();
+    Gdiplus::SolidBrush brush(PaperColor(fill));
+    Gdiplus::Pen pen(PaperColor(edge));
+    g.FillPath(&brush, &path);
+    g.DrawPath(&pen, &path);
+}
+
+static void PaperText(HDC dc, HFONT font, Str text, Rect r, COLORREF color, UINT align = DT_LEFT) {
+    HGDIOBJ old = SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, color);
+    RECT rect = ToRECT(r);
+    DrawTextW(dc, ToWStrTemp(text).s, -1, &rect, align | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    SelectObject(dc, old);
+}
+
+static void PaintPaperButton(ProblemSheet* s, DRAWITEMSTRUCT* item) {
+    WorkspaceColors c = PaperColors();
+    bool primary = item->CtlID == SheetSave || item->CtlID == SheetConfirm || item->CtlID == SheetCapture;
+    bool selected = (item->CtlID == WorkspaceReader && !s->studio) || (item->CtlID == WorkspaceStudio && s->studio);
+    bool hot = GetPropW(item->hwndItem, L"EduToolHot") != nullptr || (item->itemState & ODS_SELECTED);
+    COLORREF fill = primary ? c.accent : selected || hot ? c.soft : c.panel;
+    COLORREF text = primary ? RGB(255, 255, 255) : c.text;
+    if (item->itemState & ODS_DISABLED) {
+        fill = c.panel;
+        text = c.muted;
+    }
+    Rect r = ToRect(item->rcItem);
+    HdcFillRect(item->hDC, r, c.panel);
+    PaperRoundRect(item->hDC, r, fill, fill, 8);
+    WCHAR label[80];
+    GetWindowTextW(item->hwndItem, label, dimof(label));
+    PaperText(item->hDC, s->font, ToUtf8Temp(label), r, text, DT_CENTER);
+    if (item->itemState & ODS_FOCUS) {
+        RECT focus = item->rcItem;
+        InflateRect(&focus, -3, -3);
+        DrawFocusRect(item->hDC, &focus);
+    }
+}
+
+static LRESULT CALLBACK PaperButtonProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if (msg == WM_MOUSEMOVE && !GetPropW(hwnd, L"EduToolHot")) {
+        SetPropW(hwnd, L"EduToolHot", (HANDLE)1);
+        TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, 0};
+        TrackMouseEvent(&track);
+        InvalidateRect(hwnd, nullptr, FALSE);
+    } else if (msg == WM_MOUSELEAVE || msg == WM_NCDESTROY) {
+        RemovePropW(hwnd, L"EduToolHot");
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return DefSubclassProc(hwnd, msg, wp, lp);
+}
+
+static HWND PaperButton(ProblemSheet* s, HWND parent, int id, const WCHAR* label) {
+    HWND button = CreateWindowExW(0, L"BUTTON", label, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0,
+                                  parent, (HMENU)(INT_PTR)id, GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(button, WM_SETFONT, (WPARAM)s->font, TRUE);
+    SetWindowSubclass(button, PaperButtonProc, 1, 0);
+    return button;
+}
 
 static void ClearSheetClips(ProblemSheet* s) {
     for (SheetClip& clip : s->clips) {
@@ -253,16 +380,15 @@ static bool ReadSheetProject(ProblemSheet* s, Str path) {
 }
 
 static void SheetMessage(ProblemSheet* s, const WCHAR* text) {
-    MessageBoxW(s->hwnd && IsWindowVisible(s->hwnd) ? s->hwnd : s->win->hwndFrame, text, L"EduTool_PDF", MB_OK);
+    MessageBoxW(s->win->hwndFrame, text, L"EduTool_PDF", MB_OK);
 }
 
 static RectF SheetPaper(ProblemSheet* s) {
     Rect client = HwndClientRect(s->hwnd);
     float availableW = (float)std::max(1, client.dx - DpiScale(32));
-    float availableH = (float)std::max(1, client.dy - DpiScale(kSheetTop + kSheetBottom));
+    float availableH = (float)std::max(1, client.dy - s->paperTop - DpiScale(kSheetBottom));
     float scale = std::min(availableW / kSheetWidth, availableH / kSheetHeight);
-    return {(client.dx - kSheetWidth * scale) / 2.f, (float)DpiScale(kSheetTop), kSheetWidth * scale,
-            kSheetHeight * scale};
+    return {(client.dx - kSheetWidth * scale) / 2.f, (float)s->paperTop, kSheetWidth * scale, kSheetHeight * scale};
 }
 
 static RectF SheetToClient(ProblemSheet* s, RectF r) {
@@ -304,9 +430,10 @@ static void SheetChanged(ProblemSheet* s) {
     ShowWindow(s->reposition, confirming ? SW_SHOW : SW_HIDE);
     EnableWindow(GetDlgItem(s->hwnd, SheetPrevious), s->page > 0);
     EnableWindow(GetDlgItem(s->hwnd, SheetNext), s->page + 1 < s->pages);
-    EnableWindow(GetDlgItem(s->hwnd, SheetSave), len(s->clips) > 0 && s->pending < 0);
-    EnableWindow(GetDlgItem(s->hwnd, SheetProjectSave), s->pending < 0);
+    EnableWindow(GetDlgItem(s->workspace, SheetSave), len(s->clips) > 0 && s->pending < 0);
+    EnableWindow(GetDlgItem(s->workspace, SheetProjectSave), s->pending < 0);
     InvalidateRect(s->hwnd, nullptr, FALSE);
+    RefreshPaperWorkspace(s->win);
 }
 
 static void HideSheet(ProblemSheet* s) {
@@ -315,8 +442,11 @@ static void HideSheet(ProblemSheet* s) {
     if (GetCapture() == s->hwnd) {
         ReleaseCapture();
     }
-    EnableWindow(s->win->hwndFrame, TRUE);
+    CloseCapture(s);
+    s->studio = false;
     ShowWindow(s->hwnd, SW_HIDE);
+    ToolbarUpdateStateForWindow(s->win, true);
+    ScheduleUiUpdate(s->win, kUiForceRelayout);
     SetForegroundWindow(s->win->hwndFrame);
     SetFocus(s->win->hwndCanvas);
 }
@@ -423,13 +553,13 @@ static bool SaveSheet(ProblemSheet* s) {
         return false;
     }
     if (s->pending >= 0) {
-        SheetMessage(s, L"배치 중인 캡처의 위치를 O 버튼으로 먼저 확정해 주세요.");
+        SheetMessage(s, L"배치 중인 캡처의 위치를 ‘배치 확정’으로 먼저 확정해 주세요.");
         return false;
     }
     WCHAR path[MAX_PATH] = L"EduTool_문제지.pdf";
     OPENFILENAMEW ofn{};
     ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = s->hwnd && IsWindowVisible(s->hwnd) ? s->hwnd : s->win->hwndFrame;
+    ofn.hwndOwner = s->win->hwndFrame;
     ofn.lpstrFile = path;
     ofn.nMaxFile = dimof(path);
     ofn.lpstrFilter = L"PDF 파일 (*.pdf)\0*.pdf\0\0";
@@ -480,7 +610,7 @@ static bool SaveSheetProject(ProblemSheet* s) {
         return false;
     }
     if (s->pending >= 0) {
-        SheetMessage(s, L"배치 중인 캡처의 위치를 O 버튼으로 먼저 확정해 주세요.");
+        SheetMessage(s, L"배치 중인 캡처의 위치를 ‘배치 확정’으로 먼저 확정해 주세요.");
         return false;
     }
     WCHAR path[MAX_PATH] = L"EduTool_문제지.edusheet";
@@ -489,7 +619,7 @@ static bool SaveSheetProject(ProblemSheet* s) {
     }
     OPENFILENAMEW ofn{};
     ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = s->hwnd && IsWindowVisible(s->hwnd) ? s->hwnd : s->win->hwndFrame;
+    ofn.hwndOwner = s->win->hwndFrame;
     ofn.lpstrFile = path;
     ofn.nMaxFile = dimof(path);
     ofn.lpstrFilter = L"EduTool 문제지 프로젝트 (*.edusheet)\0*.edusheet\0\0";
@@ -526,7 +656,7 @@ static bool MaybeSaveSheetProject(ProblemSheet* s) {
     if (!s->dirty) {
         return true;
     }
-    HWND owner = s->hwnd && IsWindowVisible(s->hwnd) ? s->hwnd : s->win->hwndFrame;
+    HWND owner = s->win->hwndFrame;
     int answer =
         MessageBoxW(owner, L"변경한 문제지 프로젝트를 저장할까요?\nPDF 출력만으로는 배치를 다시 편집할 수 없습니다.",
                     L"EduTool_PDF", MB_YESNOCANCEL | MB_ICONQUESTION);
@@ -540,7 +670,7 @@ static void OpenSheetProject(ProblemSheet* s) {
     WCHAR path[MAX_PATH] = {};
     OPENFILENAMEW ofn{};
     ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = s->hwnd && IsWindowVisible(s->hwnd) ? s->hwnd : s->win->hwndFrame;
+    ofn.hwndOwner = s->win->hwndFrame;
     ofn.lpstrFile = path;
     ofn.nMaxFile = dimof(path);
     ofn.lpstrFilter = L"EduTool 문제지 프로젝트 (*.edusheet)\0*.edusheet\0\0";
@@ -641,7 +771,7 @@ static void SheetCommand(ProblemSheet* s, int command) {
                 s->pending = -1;
                 s->dirty = true;
                 SheetChanged(s);
-                HideSheet(s);
+                SetFocus(s->win->hwndCanvas);
             }
             break;
         case SheetReposition:
@@ -653,45 +783,52 @@ static void SheetCommand(ProblemSheet* s, int command) {
 }
 
 static HWND SheetButtonCreate(ProblemSheet* s, int id, const WCHAR* label) {
-    HWND button = CreateWindowExW(0, L"BUTTON", label, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 0, 0,
-                                  s->hwnd, (HMENU)(INT_PTR)id, GetModuleHandleW(nullptr), nullptr);
-    SendMessageW(button, WM_SETFONT, (WPARAM)s->font, TRUE);
-    return button;
+    return PaperButton(s, s->hwnd, id, label);
 }
 
 static void RefreshSheetFont(ProblemSheet* s) {
+    int dpi = DpiGetForHwnd(s->win->hwndFrame);
+    if (s->font && s->fontDpi == dpi && str::Eq(s->fontName, gSettings->uIFontName)) {
+        return;
+    }
+    s->fontDpi = dpi;
+    str::ReplaceWithCopy(&s->fontName, gSettings->uIFontName);
     HFONT old = s->font;
     const WCHAR* face =
         str::EqI(gSettings->uIFontName, StrL("automatic")) ? L"맑은 고딕" : ToWStrTemp(gSettings->uIFontName).s;
     s->font = CreateFontW(-DpiScale(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                           CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face);
-    for (int id = SheetReturn; id <= SheetProjectOpen; id++) {
+    DeleteObject(s->titleFont);
+    s->titleFont = CreateFontW(-DpiScale(24), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                               OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face);
+    for (int id = SheetReturn; id <= WorkspacePage; id++) {
         SendMessageW(GetDlgItem(s->hwnd, id), WM_SETFONT, (WPARAM)s->font, TRUE);
+        SendMessageW(GetDlgItem(s->workspace, id), WM_SETFONT, (WPARAM)s->font, TRUE);
     }
     DeleteObject(old);
 }
 
 static void LayoutSheet(ProblemSheet* s) {
     Rect client = HwndClientRect(s->hwnd);
-    constexpr int ids[] = {SheetReturn,     SheetSave,      SheetProjectSave, SheetProjectOpen, SheetVertical,
-                           SheetHorizontal, SheetSelectAll, SheetSmaller,     SheetLarger,      SheetDelete};
-    constexpr int widths[] = {116, 100, 112, 112, 92, 92, 88, 64, 64, 64};
+    constexpr int ids[] = {SheetVertical, SheetHorizontal, SheetSelectAll, SheetSmaller, SheetLarger, SheetDelete};
+    constexpr int widths[] = {78, 78, 78, 62, 62, 50};
     int x = DpiScale(12);
-    int y = DpiScale(10);
-    int height = DpiScale(30);
+    int y = DpiScale(58);
+    int height = DpiScale(32);
     for (int i = 0; i < dimofi(widths); i++) {
         int width = DpiScale(widths[i]);
         if (x + width > client.dx - DpiScale(12)) {
             x = DpiScale(12);
-            y += DpiScale(34);
+            y += DpiScale(36);
         }
         MoveWindow(GetDlgItem(s->hwnd, ids[i]), x, y, width, height, TRUE);
         x += width + DpiScale(4);
     }
+    s->paperTop = y + DpiScale(52);
     y = client.dy - DpiScale(42);
-    MoveWindow(GetDlgItem(s->hwnd, SheetPrevious), DpiScale(12), y, DpiScale(64), height, TRUE);
-    MoveWindow(GetDlgItem(s->hwnd, SheetNext), DpiScale(80), y, DpiScale(64), height, TRUE);
-    MoveWindow(GetDlgItem(s->hwnd, SheetAddPage), client.dx - DpiScale(148), y, DpiScale(136), height, TRUE);
+    MoveWindow(GetDlgItem(s->hwnd, SheetPrevious), DpiScale(12), y, DpiScale(44), height, TRUE);
+    MoveWindow(GetDlgItem(s->hwnd, SheetNext), DpiScale(60), y, DpiScale(44), height, TRUE);
+    MoveWindow(GetDlgItem(s->hwnd, SheetAddPage), client.dx - DpiScale(115), y, DpiScale(103), height, TRUE);
     SheetChanged(s);
 }
 
@@ -734,13 +871,18 @@ static void PaintSheet(ProblemSheet* s, HDC dc) {
         s->paintSize = client.Size();
     }
     HDC mem = s->paintDC;
+    WorkspaceColors colors = PaperColors();
+    HdcFillRect(mem, client, colors.background);
+    PaperRoundRect(mem, client, colors.panel, colors.edge, 14);
     {
         Gdiplus::Graphics g(mem);
-        g.Clear(Gdiplus::Color(238, 241, 244));
+        Gdiplus::SolidBrush canvas(PaperColor(colors.canvas));
+        g.FillRectangle(&canvas, DpiScale(1), s->paperTop - DpiScale(16), client.dx - DpiScale(2),
+                        std::max(1, client.dy - s->paperTop - DpiScale(30)));
         g.SetInterpolationMode(Gdiplus::InterpolationModeBilinear);
         RectF paper = SheetPaper(s);
         Gdiplus::SolidBrush white(Gdiplus::Color(255, 255, 255));
-        Gdiplus::SolidBrush shadow(Gdiplus::Color(203, 210, 215));
+        Gdiplus::SolidBrush shadow(Gdiplus::Color(18, 32, 37, 60));
         g.FillRectangle(&shadow, paper.x + 3, paper.y + 3, paper.dx, paper.dy);
         g.FillRectangle(&white, paper.x, paper.y, paper.dx, paper.dy);
         g.SetClip(Gdiplus::RectF(paper.x, paper.y, paper.dx, paper.dy));
@@ -761,10 +903,9 @@ static void PaintSheet(ProblemSheet* s, HDC dc) {
             g.DrawImage(preview, Gdiplus::RectF(r.x, r.y, r.dx, r.dy), 0.f, 0.f, (float)preview->GetWidth(),
                         (float)preview->GetHeight(), Gdiplus::UnitPixel, &attributes);
             if (clip.selected || i == s->pending) {
-                Gdiplus::Pen pen(Gdiplus::Color(20, 115, 75), 2.f);
-                pen.SetDashStyle(Gdiplus::DashStyleDash);
+                Gdiplus::Pen pen(PaperColor(colors.accent), 1.5f);
                 g.DrawRectangle(&pen, r.x, r.y, r.dx, r.dy);
-                Gdiplus::SolidBrush handle(Gdiplus::Color(20, 115, 75));
+                Gdiplus::SolidBrush handle(PaperColor(colors.accent));
                 float size = (float)DpiScale(10);
                 g.FillRectangle(&handle, r.Right() - size, r.Bottom() - size, size, size);
             }
@@ -772,13 +913,13 @@ static void PaintSheet(ProblemSheet* s, HDC dc) {
     }
     HGDIOBJ oldFont = SelectObject(mem, s->font);
     SetBkMode(mem, TRANSPARENT);
-    SetTextColor(mem, RGB(45, 65, 75));
-    RECT hint = {DpiScale(16), DpiScale(76), client.dx - DpiScale(16), DpiScale(100)};
-    const WCHAR* text = s->pending >= 0 ? L"드래그로 이동 · 오른쪽 아래 ■ 드래그로 크기 조절 · O 고정 / X 재배치"
-                                        : L"오른쪽 아래 ■: 크기 조절 · Ctrl+클릭: 여러 선택 · A4 210 × 297mm";
-    DrawTextW(mem, text, -1, &hint, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-    TempStr pageText = fmt("%d / %d 페이지", s->page + 1, s->pages);
-    RECT footer = {DpiScale(160), client.dy - DpiScale(42), client.dx - DpiScale(160), client.dy - DpiScale(12)};
+    SetTextColor(mem, colors.muted);
+    PaperText(mem, s->font, StrL("문제지 · A4 세로"),
+              {DpiScale(18), DpiScale(10), client.dx - DpiScale(36), DpiScale(28)}, colors.text);
+    TempStr count = fmt("%d문제 · %s", len(s->clips), s->dirty ? StrL("저장하지 않은 변경") : StrL("저장됨"));
+    PaperText(mem, s->font, count, {DpiScale(18), DpiScale(34), client.dx - DpiScale(36), DpiScale(22)}, colors.muted);
+    TempStr pageText = fmt("%d / %d", s->page + 1, s->pages);
+    RECT footer = {DpiScale(110), client.dy - DpiScale(42), client.dx - DpiScale(115), client.dy - DpiScale(12)};
     DrawTextW(mem, ToWStrTemp(pageText).s, -1, &footer, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
     BitBlt(dc, 0, 0, client.dx, client.dy, mem, 0, 0, SRCCOPY);
     SelectObject(mem, oldFont);
@@ -891,20 +1032,20 @@ static LRESULT CALLBACK SheetWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
     Point p{(short)LOWORD(lp), (short)HIWORD(lp)};
     switch (msg) {
         case WM_CREATE: {
-            s->font =
-                CreateFontW(-DpiScale(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                            CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH,
-                            str::EqI(gSettings->uIFontName, StrL("automatic")) ? L"맑은 고딕"
-                                                                               : ToWStrTemp(gSettings->uIFontName).s);
+            RefreshSheetFont(s);
             const WCHAR* labels[] = {L"원본 PDF로", L"PDF 저장", L"세로 정렬", L"가로 정렬", L"모두 선택",    L"작게 −",
                                      L"크게 +",     L"삭제",     L"이전",      L"다음",      L"+ 페이지 추가"};
             for (int i = 0; i < dimofi(labels); i++) {
                 SheetButtonCreate(s, SheetReturn + i, labels[i]);
             }
-            s->confirm = SheetButtonCreate(s, SheetConfirm, L"O 고정");
-            s->reposition = SheetButtonCreate(s, SheetReposition, L"X 재배치");
+            s->confirm = SheetButtonCreate(s, SheetConfirm, L"배치 확정");
+            s->reposition = SheetButtonCreate(s, SheetReposition, L"다시 배치");
             SheetButtonCreate(s, SheetProjectSave, L"프로젝트 저장");
             SheetButtonCreate(s, SheetProjectOpen, L"프로젝트 열기");
+            const int hidden[] = {SheetReturn, SheetSave, SheetProjectSave, SheetProjectOpen};
+            for (int id : hidden) {
+                ShowWindow(GetDlgItem(hwnd, id), SW_HIDE);
+            }
             LayoutSheet(s);
             return 0;
         }
@@ -922,6 +1063,9 @@ static LRESULT CALLBACK SheetWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         case WM_COMMAND:
             SheetCommand(s, LOWORD(wp));
             return 0;
+        case WM_DRAWITEM:
+            PaintPaperButton(s, (DRAWITEMSTRUCT*)lp);
+            return TRUE;
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC dc = BeginPaint(hwnd, &ps);
@@ -972,8 +1116,6 @@ static LRESULT CALLBACK SheetWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             return 0;
         case WM_NCDESTROY:
             FreeSheetBuffer(s);
-            DeleteObject(s->font);
-            s->font = nullptr;
             s->hwnd = nullptr;
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             break;
@@ -994,6 +1136,10 @@ static void RegisterSheetWindows() {
     cls.lpfnWndProc = CaptureWndProc;
     cls.hCursor = LoadCursorW(nullptr, IDC_CROSS);
     RegisterClassExW(&cls);
+    cls.lpszClassName = kWorkspaceClass;
+    cls.lpfnWndProc = WorkspaceWndProc;
+    cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    RegisterClassExW(&cls);
 }
 
 static ProblemSheet* GetSheet(MainWindow* win) {
@@ -1005,33 +1151,323 @@ static ProblemSheet* GetSheet(MainWindow* win) {
     return win->problemSheet;
 }
 
+bool UsePaperWorkspace(MainWindow* win) {
+    if (win->presentation || win->isFullScreen || win->isQuickLook ||
+        (win->CurrentTab() && win->CurrentTab()->IsFavoritesTab())) {
+        return false;
+    }
+    DisplayModel* dm = win->AsFixed();
+    return (dm && EngineMupdfIsPdf(dm->GetEngine())) || (win->problemSheet && win->problemSheet->studio);
+}
+
+HWND GetPaperWorkspace(MainWindow* win) {
+    bool active = UsePaperWorkspace(win);
+    ProblemSheet* s = active ? GetSheet(win) : win->problemSheet;
+    if (!s) {
+        return nullptr;
+    }
+    s->workspaceActive = active;
+    if (active && !s->workspace) {
+        RefreshSheetFont(s);
+        CreateWindowExW(WS_EX_CONTROLPARENT, kWorkspaceClass, L"EduTool 워크스페이스",
+                        WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 0, 0, win->hwndFrame, nullptr,
+                        GetModuleHandleW(nullptr), s);
+    }
+    if (s->workspace) {
+        ShowWindow(s->workspace, active ? SW_SHOWNA : SW_HIDE);
+    }
+    if (!active) {
+        CloseCapture(s);
+    }
+    return active ? s->workspace : nullptr;
+}
+
+static void MovePaperButton(ProblemSheet* s, int id, int x, int y, int width, int height = 34) {
+    MoveWindow(GetDlgItem(s->workspace, id), x, y, DpiScale(width), DpiScale(height), TRUE);
+}
+
+static Str PaperProjectTitle(ProblemSheet* s) {
+    return len(s->projectPath) > 0 ? path::GetBaseNameTemp(s->projectPath) : StrL("새 문제지");
+}
+
+static Str PaperSourceTitle(ProblemSheet* s) {
+    WindowTab* tab = s->win->CurrentTab();
+    return tab && len(tab->filePath) > 0 ? path::GetBaseNameTemp(tab->filePath) : StrL("PDF를 열어 문제를 담으세요");
+}
+
+void RefreshPaperWorkspace(MainWindow* win) {
+    ProblemSheet* s = win->problemSheet;
+    if (!s || !s->workspace) {
+        return;
+    }
+    DisplayModel* dm = win->AsFixed();
+    bool pdf = dm && EngineMupdfIsPdf(dm->GetEngine());
+    EnableWindow(GetDlgItem(s->workspace, SheetCapture),
+                 pdf && HasPermission(Perm::CopySelection) && dm->GetEngine()->AllowsCopyingText() && s->pending < 0);
+    EnableWindow(GetDlgItem(s->workspace, WorkspacePrevious), win->ctrl && win->ctrl->CurrentPageNo() > 1);
+    EnableWindow(GetDlgItem(s->workspace, WorkspaceNext),
+                 win->ctrl && win->ctrl->CurrentPageNo() < win->ctrl->PageCount());
+    for (int id : {WorkspacePage, WorkspaceFit, WorkspaceZoomIn, WorkspaceZoomOut}) {
+        EnableWindow(GetDlgItem(s->workspace, id), win->IsDocLoaded());
+    }
+    TempStr page = win->ctrl ? fmt("%d / %d", win->ctrl->CurrentPageNo(), win->ctrl->PageCount()) : StrL("0 / 0");
+    SetWindowTextW(GetDlgItem(s->workspace, WorkspacePage), ToWStrTemp(page).s);
+    InvalidateRect(s->workspace, nullptr, FALSE);
+    for (int id : {WorkspaceReader, WorkspaceStudio}) {
+        InvalidateRect(GetDlgItem(s->workspace, id), nullptr, FALSE);
+    }
+}
+
+// Keep the existing PDF canvas as a frame sibling so its input and controller stay unchanged.
+static void LayoutWorkspace(ProblemSheet* s) {
+    if (!s->workspaceActive || !s->workspace) {
+        return;
+    }
+    DpiScope dpi(s->workspace);
+    RefreshSheetFont(s);
+    Rect r = HwndClientRect(s->workspace);
+    int gap = DpiScale(kWorkspaceGap);
+    int left = DpiScale(kWorkspaceRail) + gap;
+    int width = std::max(1, r.dx - left - gap);
+    bool compact = r.dx < DpiScale(900);
+    int top = DpiScale(kWorkspaceHeader + (compact && s->studio ? 44 : 0));
+    int height = std::max(1, r.dy - top - DpiScale(kWorkspaceFooter));
+    int sourceWidth = s->studio ? std::max(1, (width - gap) / 2) : width;
+    s->sourceRect = {left, top, sourceWidth, height};
+    s->sheetRect = {left + sourceWidth + gap, top, std::max(1, width - sourceWidth - gap), height};
+    s->documentRect = {left + DpiScale(14), top + DpiScale(90), std::max(1, sourceWidth - DpiScale(28)),
+                       std::max(1, height - DpiScale(140))};
+
+    int modesX = std::max(DpiScale(150), (r.dx - DpiScale(266)) / 2);
+    MovePaperButton(s, WorkspaceReader, modesX, DpiScale(14), 112);
+    MovePaperButton(s, WorkspaceStudio, modesX + DpiScale(118), DpiScale(14), 140);
+    MovePaperButton(s, WorkspaceOpen, DpiScale(8), DpiScale(82), 42, 38);
+    MovePaperButton(s, WorkspaceMore, DpiScale(8), DpiScale(130), 42, 38);
+    int actionX = compact ? left : r.dx - gap - DpiScale(338);
+    int actionY = DpiScale(compact ? 132 : 79);
+    MovePaperButton(s, SheetProjectOpen, actionX, actionY, 90);
+    MovePaperButton(s, SheetProjectSave, actionX + DpiScale(96), actionY, 104);
+    MovePaperButton(s, SheetSave, actionX + DpiScale(206), actionY, 132);
+    for (int id : {SheetProjectOpen, SheetProjectSave, SheetSave, SheetCapture}) {
+        ShowWindow(GetDlgItem(s->workspace, id), s->studio ? SW_SHOWNA : SW_HIDE);
+    }
+    int controlsY = top + DpiScale(48);
+    MovePaperButton(s, WorkspacePrevious, left + DpiScale(12), controlsY, 30, 30);
+    MovePaperButton(s, WorkspacePage, left + DpiScale(46), controlsY, 70, 30);
+    MovePaperButton(s, WorkspaceNext, left + DpiScale(120), controlsY, 30, 30);
+    MovePaperButton(s, SheetCapture, left + sourceWidth - DpiScale(108), controlsY, 96, 30);
+    int zoomX = left + (sourceWidth - DpiScale(186)) / 2;
+    int zoomY = r.dy - DpiScale(kWorkspaceFooter + 42);
+    MovePaperButton(s, WorkspaceZoomOut, zoomX, zoomY, 32, 30);
+    MovePaperButton(s, WorkspaceFit, zoomX + DpiScale(36), zoomY, 110, 30);
+    MovePaperButton(s, WorkspaceZoomIn, zoomX + DpiScale(150), zoomY, 32, 30);
+
+    RECT canvas = ToRECT(s->documentRect);
+    MapWindowPoints(s->workspace, s->win->hwndFrame, (POINT*)&canvas, 2);
+    Rect bounds = ToRect(canvas);
+    if (ChildPosWithinParent(s->win->hwndCanvas) != bounds) {
+        CloseCapture(s);
+        SetWindowPos(s->win->hwndCanvas, HWND_TOP, bounds.x, bounds.y, bounds.dx, bounds.dy, SWP_NOACTIVATE);
+    }
+    // No-document projects still show the sheet; keep the home page out of the source pane.
+    ShowWindow(s->win->hwndCanvas, s->win->IsDocLoaded() ? SW_SHOWNA : SW_HIDE);
+    if (s->hwnd) {
+        MoveWindow(s->hwnd, s->sheetRect.x, s->sheetRect.y, s->sheetRect.dx, s->sheetRect.dy, TRUE);
+        ShowWindow(s->hwnd, s->studio ? SW_SHOWNA : SW_HIDE);
+        LayoutSheet(s);
+    }
+    RefreshPaperWorkspace(s->win);
+}
+
+void LayoutPaperWorkspace(MainWindow* win) {
+    if (win->problemSheet) {
+        LayoutWorkspace(win->problemSheet);
+    }
+}
+
+static void PaintWorkspace(ProblemSheet* s, HDC dc) {
+    WorkspaceColors c = PaperColors();
+    Rect r = HwndClientRect(s->workspace);
+    HdcFillRect(dc, r, c.background);
+    HdcFillRect(dc, {0, 0, r.dx, DpiScale(62)}, c.panel);
+    HdcFillRect(dc, {0, DpiScale(62), DpiScale(kWorkspaceRail), r.dy - DpiScale(62)}, c.panel);
+    PaperText(dc, s->titleFont, StrL("edutool"), {DpiScale(20), DpiScale(12), DpiScale(125), DpiScale(36)}, c.text);
+    int titleWidth = s->sourceRect.dx + (s->studio && r.dx < DpiScale(900) ? s->sheetRect.dx : 0);
+    if (s->studio && r.dx >= DpiScale(900)) {
+        titleWidth = r.dx - s->sourceRect.x - DpiScale(380);
+    }
+    PaperText(dc, s->titleFont, s->studio ? PaperProjectTitle(s) : PaperSourceTitle(s),
+              {s->sourceRect.x, DpiScale(76), std::max(1, titleWidth), DpiScale(32)}, c.text);
+    Str subtitle = s->studio ? (s->dirty ? StrL("저장하지 않은 변경 · .edusheet") : StrL("문제지 프로젝트 · .edusheet"))
+                             : StrL("PDF 보기 · 페이퍼 워크스페이스");
+    PaperText(dc, s->font, subtitle, {s->sourceRect.x, DpiScale(108), titleWidth, DpiScale(22)}, c.muted);
+    PaperRoundRect(dc, s->sourceRect, c.panel, c.edge, 14);
+    Rect canvas = s->documentRect;
+    canvas.Inflate(DpiScale(10), DpiScale(10));
+    HdcFillRect(dc, canvas, c.canvas);
+    PaperText(
+        dc, s->font, PaperSourceTitle(s),
+        {s->sourceRect.x + DpiScale(18), s->sourceRect.y + DpiScale(9), s->sourceRect.dx - DpiScale(36), DpiScale(30)},
+        c.text);
+    if (!s->win->IsDocLoaded()) {
+        PaperText(dc, s->font, StrL("왼쪽 ‘열기’에서 PDF를 선택하세요"), s->documentRect, c.muted, DT_CENTER);
+    }
+    Str hint = s->studio ? StrL("원본에서 문제 담기 → 오른쪽에 배치 · 프로젝트 저장으로 이어서 편집")
+                         : StrL("문제지 만들기에서 원본과 문제지를 나란히 볼 수 있습니다");
+    PaperText(dc, s->font, hint,
+              {s->sourceRect.x, r.dy - DpiScale(32), r.dx - s->sourceRect.x - DpiScale(16), DpiScale(28)}, c.muted);
+}
+
+static void WorkspaceMenu(ProblemSheet* s) {
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, CmdFindFirst, L"문서 검색\tCtrl+F");
+    AppendMenuW(menu, MF_STRING, CmdToggleBookmarks, L"목차");
+    AppendMenuW(menu, MF_STRING, CmdPrint, L"인쇄\tCtrl+P");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (gSettings->originalDocumentColors ? MF_CHECKED : 0), CmdOriginalDocumentColors,
+                L"원본 색상");
+    AppendMenuW(menu, MF_STRING, CmdTogglePretendard, L"글꼴 전환");
+    AppendMenuW(menu, MF_STRING, CmdCommandPalette, L"모든 명령");
+    RECT rect;
+    GetWindowRect(GetDlgItem(s->workspace, WorkspaceMore), &rect);
+    int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, rect.right, rect.top, 0, s->win->hwndFrame, nullptr);
+    DestroyMenu(menu);
+    if (cmd) {
+        PostMessageW(s->win->hwndFrame, WM_COMMAND, cmd, 0);
+    }
+}
+
+static LRESULT CALLBACK WorkspaceWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    DpiScope dpi(hwnd);
+    auto* s = (ProblemSheet*)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (msg == WM_NCCREATE) {
+        s = (ProblemSheet*)((CREATESTRUCTW*)lp)->lpCreateParams;
+        s->workspace = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)s);
+    }
+    if (!s) {
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    switch (msg) {
+        case WM_CREATE: {
+            const int ids[] = {WorkspaceReader,  WorkspaceStudio, WorkspaceOpen,     WorkspaceMore, SheetProjectOpen,
+                               SheetProjectSave, SheetSave,       WorkspacePrevious, WorkspaceNext, WorkspacePage,
+                               WorkspaceZoomOut, WorkspaceZoomIn, WorkspaceFit,      SheetCapture};
+            const WCHAR* labels[] = {L"PDF 보기",
+                                     L"문제지 만들기",
+                                     L"열기",
+                                     L"더보기",
+                                     L"불러오기",
+                                     L"프로젝트 저장",
+                                     L"PDF 내보내기",
+                                     L"‹",
+                                     L"›",
+                                     L"0 / 0",
+                                     L"−",
+                                     L"+",
+                                     L"페이지 맞춤",
+                                     L"문제 담기"};
+            for (int i = 0; i < dimofi(ids); i++) {
+                PaperButton(s, hwnd, ids[i], labels[i]);
+            }
+            return 0;
+        }
+        case WM_COMMAND: {
+            int id = LOWORD(wp);
+            int cmd = 0;
+            switch (id) {
+                case WorkspaceReader:
+                    HideSheet(s);
+                    break;
+                case WorkspaceStudio:
+                    ShowProblemSheet(s->win);
+                    break;
+                case WorkspaceOpen:
+                    cmd = CmdOpenFile;
+                    break;
+                case WorkspaceMore:
+                    WorkspaceMenu(s);
+                    break;
+                case WorkspacePrevious:
+                    cmd = CmdGoToPrevPage;
+                    break;
+                case WorkspaceNext:
+                    cmd = CmdGoToNextPage;
+                    break;
+                case WorkspacePage:
+                    cmd = CmdGoToPage;
+                    break;
+                case WorkspaceZoomOut:
+                    cmd = CmdZoomOut;
+                    break;
+                case WorkspaceZoomIn:
+                    cmd = CmdZoomIn;
+                    break;
+                case WorkspaceFit:
+                    cmd = CmdZoomFitPage;
+                    break;
+                case SheetCapture:
+                    StartProblemCapture(s->win);
+                    break;
+                default:
+                    SheetCommand(s, id);
+                    break;
+            }
+            if (cmd) {
+                PostMessageW(s->win->hwndFrame, WM_COMMAND, cmd, 0);
+            }
+            return 0;
+        }
+        case WM_DRAWITEM:
+            PaintPaperButton(s, (DRAWITEMSTRUCT*)lp);
+            return TRUE;
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC dc = BeginPaint(hwnd, &ps);
+            PaintWorkspace(s, dc);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_NCDESTROY:
+            s->workspace = nullptr;
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            break;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
 void ShowProblemSheet(MainWindow* win) {
+    if (win->presentation || win->isFullScreen) {
+        ToggleFullScreen(win);
+    }
     ProblemSheet* s = GetSheet(win);
     CloseCapture(s);
+    s->studio = true;
+    GetPaperWorkspace(win);
     if (!s->hwnd) {
-        Rect r = HwndWindowRect(win->hwndFrame);
-        CreateWindowExW(0, kSheetClass, L"A4 문제 배치", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, r.x, r.y,
-                        std::max(r.dx, 800), std::max(r.dy, 700), win->hwndFrame, nullptr, GetModuleHandleW(nullptr),
-                        s);
+        CreateWindowExW(WS_EX_CONTROLPARENT, kSheetClass, L"문제지 만들기", WS_CHILD | WS_CLIPCHILDREN, 0, 0, 0, 0,
+                        s->workspace, nullptr, GetModuleHandleW(nullptr), s);
     }
     if (!s->hwnd) {
         SheetMessage(s, L"A4 편집 창을 열지 못했습니다.");
         return;
     }
-    EnableWindow(win->hwndFrame, FALSE);
     RefreshSheetFont(s);
     ShowWindow(s->hwnd, SW_SHOW);
-    SetForegroundWindow(s->hwnd);
     SetFocus(s->hwnd);
     DpiScope dpi(s->hwnd);
-    LayoutSheet(s);
+    ToolbarUpdateStateForWindow(win, true);
+    ScheduleUiUpdate(win, kUiForceRelayout);
+    LayoutWorkspace(s);
 }
 
 static void CloseCapture(ProblemSheet* s) {
     if (s->capture) {
         DestroyWindow(s->capture);
+        SetFocus(s->win->hwndCanvas);
     }
-    SetFocus(s->win->hwndCanvas);
 }
 
 static void CaptureClip(ProblemSheet* s, Rect selection) {
@@ -1111,13 +1547,13 @@ static LRESULT CALLBACK CaptureWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             if (s->capturing) {
                 Rect r = CaptureRect(s);
                 Gdiplus::Graphics g(dc);
-                Gdiplus::SolidBrush fill(Gdiplus::Color(60, 40, 170, 100));
-                Gdiplus::Pen pen(Gdiplus::Color(255, 210, 60), 2.f);
+                Gdiplus::SolidBrush fill(Gdiplus::Color(32, 105, 88, 222));
+                Gdiplus::Pen pen(PaperColor(PaperColors().accent), 1.5f);
                 g.FillRectangle(&fill, r.x, r.y, r.dx, r.dy);
                 g.DrawRectangle(&pen, r.x, r.y, r.dx, r.dy);
             }
             SetBkMode(dc, OPAQUE);
-            SetBkColor(dc, RGB(9, 59, 34));
+            SetBkColor(dc, PaperColors().accent);
             SetTextColor(dc, RGB(255, 255, 255));
             RECT hint = {12, 8, s->canvasRect.dx - 12, 34};
             DrawTextW(dc, L"문제 영역을 드래그하세요 · Esc: 취소 · 한 번에 한 페이지 영역 캡처", -1, &hint,
@@ -1205,6 +1641,9 @@ void StartProblemCapture(MainWindow* win) {
         SheetMessage(s, L"배치 중인 캡처를 먼저 확정하거나 삭제해 주세요.");
         return;
     }
+    if (!s->studio) {
+        ShowProblemSheet(win);
+    }
     s->sourceTab = win->CurrentTab();
     s->sourceEngine = dm->GetEngine();
     s->sourceRotation = dm->GetRotation();
@@ -1244,6 +1683,14 @@ bool ProblemSheetTranslate(MSG& msg) {
             DispatchMessageW(&msg);
             return true;
         }
+        if (s->workspaceActive && s->studio && msg.message == WM_KEYDOWN && msg.wParam == 'S' &&
+            (GetKeyState(VK_CONTROL) & 0x8000) && (IsChild(s->workspace, msg.hwnd) || msg.hwnd == win->hwndCanvas)) {
+            SaveSheetProject(s);
+            return true;
+        }
+        if (s->workspaceActive && GetParent(msg.hwnd) == s->workspace && msg.hwnd != s->hwnd) {
+            return IsDialogMessageW(s->workspace, &msg) != 0;
+        }
         if (!s->hwnd || !IsWindowVisible(s->hwnd) || (msg.hwnd != s->hwnd && !IsChild(s->hwnd, msg.hwnd))) {
             continue;
         }
@@ -1279,6 +1726,12 @@ void DestroyProblemSheet(MainWindow* win) {
     if (s->hwnd) {
         DestroyWindow(s->hwnd);
     }
+    if (s->workspace) {
+        DestroyWindow(s->workspace);
+    }
+    DeleteObject(s->font);
+    DeleteObject(s->titleFont);
+    str::Free(s->fontName);
     ClearSheetClips(s);
     str::Free(s->projectPath);
     delete s;

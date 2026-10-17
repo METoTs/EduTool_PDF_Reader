@@ -7583,7 +7583,7 @@ static bool IsUiLayoutEq(UILayout* s1, UILayout* s2) {
            s1->tocVisible == s2->tocVisible && s1->showFavorites == s2->showFavorites &&
            s1->favoritesAsTab == s2->favoritesAsTab && s1->showMenuBarRebar == s2->showMenuBarRebar &&
            s1->aiChatVisible == s2->aiChatVisible && s1->aiChatDx == s2->aiChatDx &&
-           s1->sidebarOnRight == s2->sidebarOnRight;
+           s1->sidebarOnRight == s2->sidebarOnRight && s1->paperWorkspace == s2->paperWorkspace;
 }
 
 // Favorites-only must not reserve a tab row (issue #5861)
@@ -7741,6 +7741,7 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
     curState.aiChatVisible = win->uiState.aiChatVisible;
     curState.aiChatDx = win->aiChatDx;
     curState.sidebarOnRight = SidebarOnRightLayout();
+    curState.paperWorkspace = UsePaperWorkspace(win);
 
     // A top-level size change is already a live, batched sibling resize.
     // Toggling WM_SETREDRAW on the frame for every step makes Windows discard
@@ -7842,6 +7843,7 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
     }
 
     DeferWinPosHelper dh;
+    HWND workspace = GetPaperWorkspace(win);
 
     // the splitters are positioned into this window's coordinates
     if (win->frameRoot) {
@@ -7987,12 +7989,12 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
     BindSlot(win->tocSlot, win->hwndTocBox, &dh, tocVisible && !isFrameResize && !isSplitterDrag);
     BindSlot(win->favSlot, win->hwndFavBox, &dh, sidebarFav && !isFrameResize && !isSplitterDrag);
     BindSlot(win->fullFavSlot, win->hwndFavBox, &dh, favAsTab);
-    BindSlot(win->canvasSlot, win->hwndCanvas, &dh, !discardCanvasBits);
+    BindSlot(win->canvasSlot, workspace ? workspace : win->hwndCanvas, &dh, workspace || !discardCanvasBits);
     BindSlot(win->aiChatSlot, win->hwndAiChatBox, &dh, aiChatVisible);
 
     win->chromeLayout->Layout(Tight({rc.dx, rc.dy}));
     win->chromeLayout->SetBounds(rc);
-    if (discardCanvasBits) {
+    if (discardCanvasBits && !workspace) {
         dh.MoveWindowNoCopyBits(win->hwndCanvas, win->canvasSlot->lastBounds);
     }
     // Frame resize: keep the sidebar's x/width, only stretch its height.
@@ -8044,6 +8046,8 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
     }
 
     dh.End();
+
+    LayoutPaperWorkspace(win);
 
     if (isSplitterDrag) {
         if (discardCanvasBits) {
