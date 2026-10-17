@@ -36,7 +36,7 @@ function exeFromArgv(argv: string[]): string {
   };
   const path = argv[i + 1];
   if (!path || path.startsWith("-")) {
-    bail("expected a path to SumatraPDF.exe");
+    bail("expected a path to EduTool_PDF.exe");
   }
   const full = resolve(path!);
   if (!existsSync(full) || !statSync(full).isFile()) {
@@ -50,8 +50,8 @@ function exeFromArgv(argv: string[]): string {
   const ps = `(Get-Item -LiteralPath '${full}').VersionInfo.ProductName`;
   const p = Bun.spawnSync(["powershell", "-NoProfile", "-Command", ps]);
   const product = p.stdout.toString().trim();
-  if (!/sumatrapdf/i.test(product)) {
-    bail(`not a SumatraPDF executable (ProductName is '${product}'): ${full}`);
+  if (!/sumatrapdf|edutool_pdf/i.test(product)) {
+    bail(`not an EduTool PDF / SumatraPDF executable (ProductName is '${product}'): ${full}`);
   }
   return full;
 }
@@ -61,7 +61,7 @@ function exeFromArgv(argv: string[]): string {
 // debug ASan build (out/dbg64_asan/SumatraPDF-static.exe), which is the same app
 // plus ASan. Both are read at import time, before any test runs.
 export const EXE_FROM_ARGV = exeFromArgv(process.argv);
-const SOURCE_EXE = EXE_FROM_ARGV || process.env.SUMATRA_TEST_EXE || join(ROOT, "out", "dbg64", "SumatraPDF.exe");
+const SOURCE_EXE = EXE_FROM_ARGV || process.env.SUMATRA_TEST_EXE || join(ROOT, "out", "dbg64", "EduTool_PDF.exe");
 
 // Keep the executable and its portable settings file in a fresh directory for
 // every test run. This prevents a manual run, or an earlier test that saves
@@ -627,10 +627,10 @@ export async function runSuiteMain(testit: (opts: SuiteOptions) => Promise<void>
   process.exit(0);
 }
 
-// build SumatraPDF.exe the same way cmd/build.ts does
+// build EduTool_PDF.exe the same way cmd/build.ts does
 export function buildApp(opts?: { silent?: boolean }): void {
   if (!opts?.silent) {
-    console.log("• building SumatraPDF.exe (cmd/build.ts) ...");
+    console.log("• building EduTool_PDF.exe (cmd/build.ts) ...");
   }
   const p = Bun.spawnSync({
     cmd: ["bun", join(ROOT, "cmd", "build.ts"), "-dbg"],

@@ -46,6 +46,7 @@ const char* gInstalledFiles[] = {
     "PdfFilter.dll",
     "PdfPreview.dll",
     // those probably won't delete because in use
+    kExeName,
     "SumatraPDF.exe",
     "RA-MICRO PDF Viewer.exe",
     // files no longer shipped, to be deleted

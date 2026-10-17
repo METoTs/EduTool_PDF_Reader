@@ -1362,6 +1362,7 @@ workspace "SumatraPDF"
 
   -- a dll version where most functionality is in libsumatrapdf.dll
   project "SumatraPDF"
+    targetname "EduTool_PDF"
     dll_app_objdir()
     dll_linker_intermediates()
     kind "WindowedApp"

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { detectVisualStudio2026, runLogged } from "./util";
 
 const defaultOut = "inlined.txt";
-const defaultPdbs = [join("out", "rel64", "SumatraPDF.pdb"), join("out", "rel64", "libsumatrapdf.pdb")];
+const defaultPdbs = [join("out", "rel64", "EduTool_PDF.pdb"), join("out", "rel64", "libsumatrapdf.pdb")];
 
 type Site = { callee: string; caller: string };
 

@@ -25,7 +25,7 @@ interface BuildOptions {
 const usage = `Usage: bun cmd/build.ts <mode> [options]
 
 Windows builds:
-  -dbg | -rel             Build SumatraPDF.exe for x64
+  -dbg | -rel             Build EduTool_PDF.exe for x64
   -profile                Build a function-timing profile variant (out/prf64)
   -rel -32                Build the 32-bit release
   -asan [-dbg|-rel]       Build SumatraPDF-static.exe with MSVC ASan
@@ -221,12 +221,12 @@ async function buildWindows(config: Config, win32: boolean, clean: boolean, ninj
   console.log(`${configName} ${platform} build`);
   if (clean) clearDirPreserveSettings(outDir);
   if (ninja) {
-    await buildNinja([join(ninjaToRoot, outDir, "SumatraPDF.exe")]);
+    await buildNinja([join(ninjaToRoot, outDir, "EduTool_PDF.exe")]);
   } else {
     const { msbuildPath } = detectVisualStudio2026();
     await buildApp(msbuildPath, configName, platform, "SumatraPDF");
   }
-  printBinaries(outDir, new Set(["SumatraPDF.exe"]));
+  printBinaries(outDir, new Set(["EduTool_PDF.exe"]));
 }
 
 async function buildNinja(targets: string[]): Promise<void> {
@@ -238,7 +238,7 @@ async function buildNinja(targets: string[]): Promise<void> {
 function printBinaries(dir: string, targets: Set<string>): void {
   const paths: string[] = [];
   const dynamicFiles = new Set([
-    "SumatraPDF.exe",
+    "EduTool_PDF.exe",
     "libsumatrapdf.dll",
     "PdfFilter.dll",
     "PdfPreview.dll",
@@ -252,7 +252,7 @@ function printBinaries(dir: string, targets: Set<string>): void {
         continue;
       }
       const relPath = relative(dir, entryPath).replaceAll("\\", "/");
-      const isDynamic = targets.has("SumatraPDF.exe") && dynamicFiles.has(relPath);
+      const isDynamic = targets.has("EduTool_PDF.exe") && dynamicFiles.has(relPath);
       if (entry.isFile() && (targets.has(entry.name) || isDynamic)) {
         paths.push(entryPath);
       }
@@ -317,7 +317,10 @@ async function buildAll(clean: boolean, ninja: boolean): Promise<void> {
   console.log("Release x64 SumatraPDF and SumatraPDF-static build");
   if (clean) clearDirPreserveSettings(outDir);
   if (ninja) {
-    await buildNinja([join(ninjaToRoot, outDir, "SumatraPDF.exe"), join(ninjaToRoot, outDir, "SumatraPDF-static.exe")]);
+    await buildNinja([
+      join(ninjaToRoot, outDir, "EduTool_PDF.exe"),
+      join(ninjaToRoot, outDir, "SumatraPDF-static.exe"),
+    ]);
   } else {
     const { msbuildPath } = detectVisualStudio2026();
     await buildApp(msbuildPath, "Release", "x64", "SumatraPDF");
@@ -328,7 +331,7 @@ async function buildAll(clean: boolean, ninja: boolean): Promise<void> {
       "/m",
     ]);
   }
-  printBinaries(outDir, new Set(["SumatraPDF.exe", "SumatraPDF-static.exe"]));
+  printBinaries(outDir, new Set(["EduTool_PDF.exe", "SumatraPDF-static.exe"]));
 }
 
 async function buildSmoke(ninja: boolean): Promise<void> {
@@ -336,12 +339,12 @@ async function buildSmoke(ninja: boolean): Promise<void> {
   console.log("smoke build");
   clearDirPreserveSettings(outDir);
   if (ninja) {
-    await buildNinja([join(ninjaToRoot, outDir, "SumatraPDF.exe")]);
+    await buildNinja([join(ninjaToRoot, outDir, "EduTool_PDF.exe")]);
   } else {
     const { msbuildPath } = detectVisualStudio2026();
     await buildApp(msbuildPath, "Release", "x64", "SumatraPDF:Rebuild");
   }
-  printBinaries(outDir, new Set(["SumatraPDF.exe"]));
+  printBinaries(outDir, new Set(["EduTool_PDF.exe"]));
   // unit tests are compiled into the debug SumatraPDF only
   await runLogged("bun", [join("cmd", "run-unit-tests.ts"), "-dbg"]);
 }

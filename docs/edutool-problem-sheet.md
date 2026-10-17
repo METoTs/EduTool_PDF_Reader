@@ -49,3 +49,12 @@ Pretendard Regular 1.3.9를 앱에 포함했습니다. [공식 배포처](https:
 - 손상되었거나 지원하지 않는 프로젝트는 불러오지 않으며 현재 작업을 유지합니다.
 
 **PDF 내보내기**는 배포·인쇄용 출력입니다. PDF를 출력해도 편집 상태는 저장되지 않으므로, 나중에 수정하려면 **프로젝트 저장**도 하세요. ‘저장하지 않은 변경’이 표시되면 프로젝트 저장이 필요합니다.
+
+## 빌드와 배포
+
+`bun cmd/build.ts -dbg`는 `out/dbg64/EduTool_PDF.exe`, `-rel`은 `out/rel64/EduTool_PDF.exe`를 만듭니다.
+Visual Studio 프로젝트 이름은 `SumatraPDF`를 유지합니다.
+
+배포할 때 실행 파일과 같은 출력 폴더의 `libsumatrapdf.dll`, `PdfFilter.dll`, `PdfPreview.dll`, `sumatrapdf-tool.exe`를 함께 묶습니다.
+받는 사람은 압축을 모두 풀고 `EduTool_PDF.exe`를 실행합니다.
+개인 설정, 원본 PDF, 프로젝트 파일과 디버그 심볼은 배포 ZIP에 넣지 않습니다.

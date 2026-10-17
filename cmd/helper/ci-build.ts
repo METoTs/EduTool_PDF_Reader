@@ -273,7 +273,7 @@ async function buildSmoke(): Promise<void> {
   // create PDB LZSA
   await runLogged(
     makeLzsa,
-    ["SumatraPDF.pdb.lzsa", "libsumatrapdf.pdb:libsumatrapdf.pdb", "SumatraPDF.pdb:SumatraPDF.pdb"],
+    ["SumatraPDF.pdb.lzsa", "libsumatrapdf.pdb:libsumatrapdf.pdb", "EduTool_PDF.pdb:EduTool_PDF.pdb"],
     outDir,
   );
 

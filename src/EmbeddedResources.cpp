@@ -9,6 +9,7 @@
 #include "mupdf/noto_sumatra.h"
 
 #include "resource.h"
+#include "SumatraConfig.h"
 #include "EmbeddedResources.h"
 
 EXTERN_C IMAGE_DOS_HEADER __ImageBase;
@@ -18,13 +19,13 @@ static lzma::SimpleArchive gEmbeddedArchive{};
 static bool gEmbeddedTried = false;
 
 // PdfPreview.dll, PdfFilter.dll and sumatrapdf-tool.exe carry no archive of
-// their own: they read the one in SumatraPDF.exe installed next to them.
+// their own: they read the one in EduTool_PDF.exe installed next to them.
 static HMODULE GetArchiveModule() {
     HMODULE self = (HMODULE)&__ImageBase;
     if (FindResourceW(self, MAKEINTRESOURCEW(IDR_EMBEDDED_PAK), RT_RCDATA)) {
         return self;
     }
-    TempStr path = GetPathInExeDirTemp(StrL("SumatraPDF.exe"));
+    TempStr path = GetPathInExeDirTemp(Str(kExeName));
     WStr wpath = ToWStrTemp(path);
     return LoadLibraryExW(wpath.s, nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
 }

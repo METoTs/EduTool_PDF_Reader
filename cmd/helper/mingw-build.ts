@@ -671,8 +671,8 @@ void TestPreview(WStr) {}
   }
 
   // ── Link ──────────────────────────────────────────────────────────────
-  console.log("Linking SumatraPDF.exe...");
-  const exePath = join(outDir, "SumatraPDF.exe");
+  console.log("Linking EduTool_PDF.exe...");
+  const exePath = join(outDir, "EduTool_PDF.exe");
 
   // use response file to avoid excessive command-line length with hundreds of .o files
   const linkObjs = [...exeObjs, ...rcObjs, ...archives];
