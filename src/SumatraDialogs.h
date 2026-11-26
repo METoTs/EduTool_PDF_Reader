@@ -3,7 +3,37 @@
 
 struct MainWindow;
 struct WindowTab;
+struct PageInk;
 
+enum class BoardBackground {
+    Green,
+    White
+};
+
+struct BoardState {
+    Rect picture;
+    Rect limits;
+    BoardBackground background = BoardBackground::Green;
+
+    Color BackgroundColor() const;
+};
+
+Rect CaptureBoardLimits(Size screen);
+void DrawBoardInk(HDC dc, Rect bounds, const PageInk& ink);
+enum class BoardExit {
+    Failed,
+    Back,
+    Previous,
+    Next
+};
+BoardExit ShowCaptureBoard(HWND owner, Gdiplus::Bitmap* image, BoardState& state, PageInk& ink, int index, int count);
+enum class CapturePdfOutput {
+    Cancel,
+    Combined,
+    Separate
+};
+CapturePdfOutput ChooseCapturePages(HWND owner, const StrVec& labels, Vec<int>& pages, const WCHAR* title);
+TempStr ChooseCaptureFolder(HWND owner, const WCHAR* title);
 void ShowAddFavoriteDialog(MainWindow* win, Str filePath, int pageNo, Str pageLabel, Str name);
 void ShowAdvancedSettingsDialog(MainWindow* win);
 void OpenSettingsFileInEditor();

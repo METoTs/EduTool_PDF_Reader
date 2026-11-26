@@ -1449,6 +1449,7 @@ static const char* gEnumToolbarPosition[] = {"top", "bottom", nullptr};
 static const char* gEnumScrollbars[] = {"windows", "smart", "overlay", "hidden", nullptr};
 static const char* gEnumEngineeringDrawingEnhance[] = {"off", "auto", "on", nullptr};
 static const char* gEnumDocumentColorsFollowTheme[] = {"off", "smart", "legacy", nullptr};
+static const char* gEnumCaptureBackground[] = {"follow", "green", "white", nullptr};
 static const char* gEnumHomePageViewMode[] = {"thumbnails", "list", nullptr};
 static const char* gEnumFilePicker[] = {"", "os", "sumatrapdf", nullptr};
 static const char* gEnumSidebarWindowSize[] = {"", "keep", "grow", nullptr};
@@ -1471,6 +1472,7 @@ static const EnumSettingDef gEnumSettings[] = {
     {"Scrollbars", gEnumScrollbars},
     {"EngineeringDrawingEnhance", gEnumEngineeringDrawingEnhance},
     {"DocumentColorsFollowTheme", gEnumDocumentColorsFollowTheme},
+    {"CaptureDefaultBackground", gEnumCaptureBackground},
     {"HomePageViewMode", gEnumHomePageViewMode},
     {"FilePicker", gEnumFilePicker},
     {"PrinterUI", gEnumPrinterUI},
@@ -1481,6 +1483,19 @@ static const EnumSettingDef gEnumSettings[] = {
     {"HelpTheme", gEnumHelpTheme},
 };
 // clang-format on
+
+CaptureBackgroundMode GetCaptureBackgroundMode() {
+    for (int i = 0; gSettings && gEnumCaptureBackground[i]; i++) {
+        if (str::EqI(gSettings->captureDefaultBackground, Str(gEnumCaptureBackground[i]))) {
+            return (CaptureBackgroundMode)i;
+        }
+    }
+    return CaptureBackgroundMode::Follow;
+}
+
+void SetCaptureBackgroundMode(CaptureBackgroundMode mode) {
+    str::ReplaceWithCopy(&gSettings->captureDefaultBackground, Str(gEnumCaptureBackground[(int)mode]));
+}
 
 // "Fullscreen.Toolbar" -> "Toolbar"
 static Str SettingPathLeaf(Str name) {

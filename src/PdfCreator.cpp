@@ -17,6 +17,7 @@ extern "C" {
 #include "EngineBase.h"
 #include "Annotation.h"
 #include "ImageReader.h"
+#include "PageInk.h"
 #include "PdfCreator.h"
 
 // EngineImages.cpp — avoid including EngineAll.h (needs full FileType for defaults)
@@ -178,8 +179,59 @@ bool PdfCreator::AddPageFromFzImage(fz_image* image, float imgDpi) const {
     return ok;
 }
 
+static void PdfRgb(Color c, float (&rgb)[3]) {
+    rgb[0] = GetRValue(c) / 255.f;
+    rgb[1] = GetGValue(c) / 255.f;
+    rgb[2] = GetBValue(c) / 255.f;
+}
+
+static void AddInkDot(fz_context* ctx, fz_path* dots, PointF p, float r) {
+    // Four cubic quarter-circles form a filled pen tap.
+    float k = 0.55228475f * r;
+    fz_moveto(ctx, dots, p.x + r, p.y);
+    fz_curveto(ctx, dots, p.x + r, p.y + k, p.x + k, p.y + r, p.x, p.y + r);
+    fz_curveto(ctx, dots, p.x - k, p.y + r, p.x - r, p.y + k, p.x - r, p.y);
+    fz_curveto(ctx, dots, p.x - r, p.y - k, p.x - k, p.y - r, p.x, p.y - r);
+    fz_curveto(ctx, dots, p.x + k, p.y - r, p.x + r, p.y - k, p.x + r, p.y);
+    fz_closepath(ctx, dots);
+}
+
+static void WriteInkStroke(fz_context* ctx, fz_device* dev, const PageInk& ink, SizeF size, int start, int end) {
+    InkStyle style = ink.points[start].style;
+    PointF p = ink.At(start, size);
+    float rgb[3];
+    PdfRgb(style.PenColor(), rgb);
+    fz_path* path = fz_new_path(ctx);
+    fz_stroke_state* stroke = nullptr;
+    fz_var(stroke);
+    fz_try(ctx) {
+        if (end == start + 1) {
+            AddInkDot(ctx, path, p, style.Width(size) / 2);
+            fz_fill_path(ctx, dev, path, 0, fz_identity, fz_device_rgb(ctx), rgb, 1, fz_default_color_params);
+        } else {
+            fz_moveto(ctx, path, p.x, p.y);
+            for (int i = start + 1; i < end; i++) {
+                p = ink.At(i, size);
+                fz_lineto(ctx, path, p.x, p.y);
+            }
+            stroke = fz_new_stroke_state(ctx);
+            stroke->linewidth = style.Width(size);
+            stroke->start_cap = stroke->end_cap = FZ_LINECAP_ROUND;
+            stroke->linejoin = FZ_LINEJOIN_ROUND;
+            fz_stroke_path(ctx, dev, path, stroke, fz_identity, fz_device_rgb(ctx), rgb, 1, fz_default_color_params);
+        }
+    }
+    fz_always(ctx) {
+        fz_drop_path(ctx, path);
+        fz_drop_stroke_state(ctx, stroke);
+    }
+    fz_catch(ctx) {
+        fz_rethrow(ctx);
+    }
+}
+
 // Page dimensions and image positions are PDF points, measured from the top left.
-bool PdfCreator::AddPageFromImages(SizeF size, const Vec<PdfPageImage>& images) {
+bool PdfCreator::AddPageFromImages(SizeF size, const Vec<PdfPageImage>& images, Color background, const PageInk* ink) {
     if (!ctx || !doc || size.dx <= 0 || size.dy <= 0) {
         return false;
     }
@@ -189,6 +241,8 @@ bool PdfCreator::AddPageFromImages(SizeF size, const Vec<PdfPageImage>& images) 
     fz_device* dev = nullptr;
     fz_image* image = nullptr;
     HBITMAP hbmp = nullptr;
+    fz_path* path = nullptr;
+    fz_buffer* encoded = nullptr;
     bool ok = true;
     fz_var(resources);
     fz_var(page);
@@ -196,23 +250,48 @@ bool PdfCreator::AddPageFromImages(SizeF size, const Vec<PdfPageImage>& images) 
     fz_var(dev);
     fz_var(image);
     fz_var(hbmp);
+    fz_var(path);
+    fz_var(encoded);
     fz_var(ok);
     fz_try(ctx) {
         fz_rect bounds = {0, 0, size.dx, size.dy};
         dev = pdf_page_write(ctx, doc, bounds, &resources, &contents);
+        if (background != kColorUnset) {
+            float rgb[3];
+            PdfRgb(background, rgb);
+            path = fz_new_path(ctx);
+            fz_rectto(ctx, path, 0, 0, size.dx, size.dy);
+            fz_fill_path(ctx, dev, path, 0, fz_identity, fz_device_rgb(ctx), rgb, 1, fz_default_color_params);
+            fz_drop_path(ctx, path);
+            path = nullptr;
+        }
         for (const PdfPageImage& placement : images) {
-            auto* bmp = placement.bitmap;
-            if (!bmp || bmp->GetHBITMAP((Gdiplus::ARGB)Gdiplus::Color::White, &hbmp) != Gdiplus::Ok) {
-                fz_throw(ctx, FZ_ERROR_GENERIC, "Cannot read sheet image");
+            if (placement.encoded) {
+                encoded = fz_new_buffer_from_copied_data(ctx, (const u8*)placement.encoded.s, len(placement.encoded));
+                image = fz_new_image_from_buffer(ctx, encoded);
+                fz_drop_buffer(ctx, encoded);
+                encoded = nullptr;
+            } else {
+                auto* bmp = placement.bitmap;
+                if (!bmp || bmp->GetHBITMAP((Gdiplus::ARGB)Gdiplus::Color::White, &hbmp) != Gdiplus::Ok) {
+                    fz_throw(ctx, FZ_ERROR_GENERIC, "Cannot read sheet image");
+                }
+                image = render_to_pixmap(ctx, hbmp, Size((int)bmp->GetWidth(), (int)bmp->GetHeight()));
+                DeleteObject(hbmp);
+                hbmp = nullptr;
             }
-            image = render_to_pixmap(ctx, hbmp, Size((int)bmp->GetWidth(), (int)bmp->GetHeight()));
-            DeleteObject(hbmp);
-            hbmp = nullptr;
             RectF r = placement.bounds;
             fz_matrix ctm = {r.dx, 0, 0, r.dy, r.x, r.y};
             fz_fill_image(ctx, dev, image, ctm, 1.0f, fz_default_color_params);
             fz_drop_image(ctx, image);
             image = nullptr;
+        }
+        if (ink) {
+            for (int start = 0; start < len(ink->points);) {
+                int end = ink->StrokeEnd(start);
+                WriteInkStroke(ctx, dev, *ink, size, start, end);
+                start = end;
+            }
         }
         fz_close_device(ctx, dev);
         page = pdf_add_page(ctx, doc, bounds, 0, resources, contents);
@@ -222,6 +301,8 @@ bool PdfCreator::AddPageFromImages(SizeF size, const Vec<PdfPageImage>& images) 
         if (hbmp) {
             DeleteObject(hbmp);
         }
+        fz_drop_path(ctx, path);
+        fz_drop_buffer(ctx, encoded);
         fz_drop_image(ctx, image);
         fz_drop_device(ctx, dev);
         pdf_drop_obj(ctx, page);

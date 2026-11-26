@@ -57,6 +57,14 @@ void CollectZoomLevels(Vec<float>& out, bool forChm);
 extern Settings* gSettings;
 void SetAppUIFont(Str name);
 
+enum class CaptureBackgroundMode {
+    Follow,
+    Green,
+    White
+};
+CaptureBackgroundMode GetCaptureBackgroundMode();
+void SetCaptureBackgroundMode(CaptureBackgroundMode mode);
+
 bool* FindSettingsBoolSetting(Str name);
 void ToggleSettingsBool(bool*);
 const char** GetSettingsEnumValues(Str path);

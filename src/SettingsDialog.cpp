@@ -45,6 +45,7 @@ struct SettingsWnd : WindowBase {
 
     DropDown* dropLayout = nullptr;
     DropDown* dropZoom = nullptr;
+    DropDown* dropCaptureBackground = nullptr;
     DropDown* dropInverse = nullptr;
 
     Checkbox* chkShowToc = nullptr;
@@ -191,6 +192,10 @@ void SettingsWnd::OnOk(VirtMouseEvent*) {
         str::ReplaceWithCopy(&gSettings->defaultDisplayMode, DisplayModeToString(gSettings->defaultDisplayModeEnum));
     }
     gSettings->defaultZoomFloat = SelectedZoom();
+    int background = CbGetCurrentSelection(dropCaptureBackground);
+    if (background >= 0) {
+        SetCaptureBackgroundMode((CaptureBackgroundMode)background);
+    }
     if (chkShowToc) {
         gSettings->showToc = chkShowToc->IsChecked();
     }
@@ -298,8 +303,7 @@ bool SettingsWnd::Create(MainWindow* mainWin) {
     }
 
     {
-        // Default Layout / Default Zoom in a 2x2 table so the labels share a
-        // column and the two drop-downs line up at the same left edge
+        // Align the labels and dropdowns for the view defaults.
         auto* labLayout = NewVirtText({
             .s = Tr("Default &Layout:"),
             .font = font,
@@ -318,8 +322,17 @@ bool SettingsWnd::Create(MainWindow* mainWin) {
         labelZoom = labZoom;
         dropZoom = MakeDropDown(hwnd, GetFont(), isRtl, true);
 
+        auto* labBackground = NewVirtText({.s = StrL("캡처 기본 배경"), .font = font, .isRtl = isRtl});
+        dropCaptureBackground = MakeDropDown(hwnd, GetFont(), isRtl, false);
+        StrVec backgrounds;
+        backgrounds.Append(StrL("PDF 보기 색상 따르기"));
+        backgrounds.Append(StrL("항상 청칠판"));
+        backgrounds.Append(StrL("항상 화이트보드"));
+        dropCaptureBackground->SetItems(backgrounds);
+        CbSetCurrentSelection(dropCaptureBackground, (int)GetCaptureBackgroundMode());
+
         auto* table = new Table();
-        table->SetSize(2, 2);
+        table->SetSize(3, 2);
         table->colGap = DpiScale(8);
         table->rowGap = DpiScale(4);
         auto& lc = table->SetCell(0, 0, labLayout);
@@ -332,6 +345,10 @@ bool SettingsWnd::Create(MainWindow* mainWin) {
         auto& zd = table->SetCell(1, 1, dropZoom);
         zd.alignH = CrossAxisAlign::Stretch;
         zd.alignV = CrossAxisAlign::CrossCenter;
+        table->SetCell(2, 0, labBackground).alignV = CrossAxisAlign::CrossCenter;
+        auto& bd = table->SetCell(2, 1, dropCaptureBackground);
+        bd.alignH = CrossAxisAlign::Stretch;
+        bd.alignV = CrossAxisAlign::CrossCenter;
         vbox->AddChild(table);
         FillLayout();
         FillZoom();

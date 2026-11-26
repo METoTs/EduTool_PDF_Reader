@@ -623,10 +623,10 @@ struct PdfDeletePageDialog : PdfToolDialog {
     void PreTranslate(WindowBase::PreTranslateEvent* ev);
 };
 
-// Parse delete page ranges like "1,3-8,13-N" where N means last page.
-// Returns a sorted list of unique 1-based page numbers to delete.
+// Parse page ranges like "1,3-8,13-N" where N means last page.
+// Returns a sorted list of unique 1-based page numbers.
 // Returns false if the syntax is invalid or any page is out of range.
-static bool ParseDeletePages(Str s, int pageCount, Vec<int>& pagesToDelete) {
+bool ParsePdfPageSelection(Str s, int pageCount, Vec<int>& pages) {
     if (len(s) == 0) {
         return false;
     }
@@ -666,7 +666,7 @@ static bool ParseDeletePages(Str s, int pageCount, Vec<int>& pagesToDelete) {
                 return false;
             }
             for (int i = start; i <= end; i++) {
-                VecAppend(pagesToDelete, i);
+                VecAppend(pages, i);
             }
         } else {
             // single page
@@ -679,23 +679,23 @@ static bool ParseDeletePages(Str s, int pageCount, Vec<int>& pagesToDelete) {
             if (page < 1 || page > pageCount) {
                 return false;
             }
-            VecAppend(pagesToDelete, page);
+            VecAppend(pages, page);
         }
     }
-    if (len(pagesToDelete) == 0) {
+    if (len(pages) == 0) {
         return false;
     }
     // sort and deduplicate
-    VecSort(pagesToDelete, [](const int* a, const int* b) -> int { return *a - *b; });
+    VecSort(pages, [](const int* a, const int* b) -> int { return *a - *b; });
     int prev = -1;
     Vec<int> unique;
-    for (int p : pagesToDelete) {
+    for (int p : pages) {
         if (p != prev) {
             VecAppend(unique, p);
             prev = p;
         }
     }
-    pagesToDelete = unique;
+    pages = unique;
     return true;
 }
 
@@ -791,7 +791,7 @@ static bool KeepOnlyPagesWithAnnotations(EngineBase* engine, Vec<int>& pages) {
 void PdfDeletePageDialog::UpdateButton() {
     TempStr pages = pagesEdit->GetTextTemp();
     Vec<int> parsedPages;
-    bool valid = ParseDeletePages(pages, pageCount, parsedPages);
+    bool valid = ParsePdfPageSelection(pages, pageCount, parsedPages);
     // for delete mode, can't delete all pages
     if (valid && !isExtract && len(parsedPages) >= pageCount) {
         valid = false;
@@ -812,7 +812,7 @@ void PdfDeletePageDialog::DoIt(VirtMouseEvent*) {
     TempStr pages = pagesEdit->GetTextTemp();
 
     Vec<int> parsedPages;
-    if (!ParseDeletePages(pages, pageCount, parsedPages)) {
+    if (!ParsePdfPageSelection(pages, pageCount, parsedPages)) {
         return;
     }
     if (!isExtract && len(parsedPages) >= pageCount) {
@@ -1254,7 +1254,7 @@ TempStr ExtractPdfPagesResultTemp(Str destPath, Str pagesSpec, int annotsOnly, i
     }
     int pageCount = engine->PageCount();
     Vec<int> parsedPages;
-    if (!ParseDeletePages(pagesSpec, pageCount, parsedPages)) {
+    if (!ParsePdfPageSelection(pagesSpec, pageCount, parsedPages)) {
         return finish(1, str::DupTemp(StrL("ERROR bad-pages")));
     }
     if (annotsOnly) {
@@ -1562,7 +1562,7 @@ TempStr ConvertPagesToImagesResultTemp(Str templatePath, Str pagesSpec, int* exi
         VecAppend(pages, cur);
     } else if (str::EqI(pagesSpec, StrL("all"))) {
         CollectAllPages(pageCount, pages);
-    } else if (!ParseDeletePages(pagesSpec, pageCount, pages)) {
+    } else if (!ParsePdfPageSelection(pagesSpec, pageCount, pages)) {
         return finish(1, str::DupTemp(StrL("ERROR bad-pages")));
     }
     Str firstPath;
@@ -1677,7 +1677,7 @@ void ConvertPdfToImagesDialog::UpdateButton() {
     if (radioCustom && radioCustom->IsChecked()) {
         TempStr pages = pagesEdit ? pagesEdit->GetTextTemp() : TempStr{};
         Vec<int> parsed;
-        pagesOk = ParseDeletePages(pages, pageCount, parsed);
+        pagesOk = ParsePdfPageSelection(pages, pageCount, parsed);
     }
     bool valid = destOk && pagesOk;
     if (valid == actionBtn->HasFlag(vwfEnabled)) {
@@ -1752,7 +1752,7 @@ void ConvertPdfToImagesDialog::DoIt(VirtMouseEvent*) {
         CollectAllPages(pageCount, pages);
     } else {
         TempStr custom = pagesEdit ? pagesEdit->GetTextTemp() : TempStr{};
-        if (!ParseDeletePages(custom, pageCount, pages)) {
+        if (!ParsePdfPageSelection(custom, pageCount, pages)) {
             return;
         }
     }

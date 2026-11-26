@@ -1742,6 +1742,13 @@ const globalPrefs: Field[] = [
     "show original document colors without recoloring, inversion or grayscale",
   ),
   field(
+    "CaptureDefaultBackground",
+    Str,
+    "follow",
+    "default board for new captures. follow uses white in original view and green in chalkboard view. " +
+      "Choose green or white to use a fixed background",
+  ),
+  field(
     "DisableAntiAlias",
     Bool,
     false,

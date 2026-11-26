@@ -814,6 +814,7 @@ EXPORTS
 	fz_currentpoint
 
 	fz_moveto
+	fz_rectto
 
 	fz_lineto
 
