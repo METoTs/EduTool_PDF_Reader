@@ -137,6 +137,7 @@
 #include "Version.h"
 #include "CachedObjects.h"
 #include "ProblemSheet.h"
+#include "StartupSplash.h"
 #include "SumatraPDF.h"
 #include "PerfLog.h"
 #include "SumatraLog.h"
@@ -3354,6 +3355,7 @@ static MainWindow* CreateMainWindow() {
     if (!hwndFrame) {
         return nullptr;
     }
+    PrepareStartupFrame(hwndFrame);
     // WM_NCCALCSIZE returning 0 disables DWM rounded corners; re-enable them.
     if (!IsRunningOnWine()) {
         SetWindowRoundedCorners(hwndFrame, true);
@@ -18549,6 +18551,10 @@ int APIENTRY WinMain(_In_ HINSTANCE /*hInstance*/, _In_opt_ HINSTANCE /*hPrevIns
     }
 
 ContinueOpenWindow:
+    if (!flags.silent && !flags.printDialog && !flags.quickLook && len(flags.stressTestPath) == 0 && !gPluginMode) {
+        StartStartupSplash(flags.windowPos.IsEmpty() ? gSettings->windowPos : flags.windowPos,
+                           flags.lang ? flags.lang : gSettings->uiLanguage);
+    }
     // keep this data alive until the end of program and ensure it's not
     // over-written by re-loading settings file while we're using it
     // and also to keep TabState forever for lazy loading of tabs
@@ -18788,6 +18794,7 @@ ContinueOpenWindow:
     // needed if RememberOpenedFiles = false
     // https://github.com/sumatrapdfreader/sumatrapdf/issues/5456
     uitask::Post(MkFunc0(LayoutAndFocusOnStartup, win), "LayoutAndFocusOnStartup");
+    uitask::Post(MkFunc0Void(FinishStartupSplash), "FinishStartupSplash");
 
     // home-page bottom bar if we lost default-app status for registered extensions
     if (showStartPage) {
@@ -18820,6 +18827,7 @@ ContinueOpenWindow:
     CleanUpThumbnailCache();
 
 Exit:
+    StopStartupSplash();
     SavePerfLog();
     // logf("Exiting with exit code: %d\n", exitCode);
     UnregisterSettingsForFileChanges();

@@ -31,6 +31,10 @@ const user32 = dlopen("user32.dll", {
     returns: FFIType.bool,
   },
   GetWindowLongW: { args: [FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
+  GetLayeredWindowAttributes: {
+    args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr],
+    returns: FFIType.bool,
+  },
   SetParent: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.ptr },
   SetWindowLongW: { args: [FFIType.ptr, FFIType.i32, FFIType.i32], returns: FFIType.i32 },
   ShowWindow: { args: [FFIType.ptr, FFIType.i32], returns: FFIType.bool },
@@ -349,6 +353,8 @@ export interface WindowPos {
 }
 
 const SPI_GETWORKAREA = 0x0030;
+const SPI_GETCLIENTAREAANIMATION = 0x1042;
+const SPI_SETCLIENTAREAANIMATION = 0x1043;
 const SM_CXSCREEN = 0;
 const SM_CYSCREEN = 1;
 
@@ -360,6 +366,20 @@ export function getWorkArea(): Rect {
     return { left: 0, top: 0, right: getSystemMetrics(SM_CXSCREEN), bottom: getSystemMetrics(SM_CYSCREEN) };
   }
   return { left: buf[0]!, top: buf[1]!, right: buf[2]!, bottom: buf[3]! };
+}
+
+export function getClientAreaAnimation(): boolean {
+  const enabled = new Int32Array(1);
+  if (!user32.symbols.SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, ptr(enabled), 0)) {
+    throw new Error("Cannot read client-area animation setting");
+  }
+  return enabled[0] !== 0;
+}
+
+export function setClientAreaAnimation(enabled: boolean): void {
+  if (!user32.symbols.SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, enabled ? 1 : 0, 0)) {
+    throw new Error("Cannot set client-area animation setting");
+  }
 }
 
 // A cheap fingerprint of what a window is showing: every 16th pixel, mixed
@@ -725,6 +745,14 @@ export const WS_THICKFRAME = 0x00040000;
 
 export function getWindowLong(hwnd: number, index: number): number {
   return user32.symbols.GetWindowLongW(hwnd, index);
+}
+
+export function getWindowAlpha(hwnd: number): number | null {
+  const color = new Uint32Array(1),
+    alpha = new Uint8Array(1),
+    flags = new Uint32Array(1);
+  if (!user32.symbols.GetLayeredWindowAttributes(hwnd, ptr(color), ptr(alpha), ptr(flags))) return null;
+  return flags[0]! & 2 ? alpha[0]! : null;
 }
 
 export function setWindowLong(hwnd: number, index: number, value: number): number {

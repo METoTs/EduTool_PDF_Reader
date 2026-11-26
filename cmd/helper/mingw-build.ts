@@ -372,6 +372,8 @@ const sumatraFiles: FileGroup[] = [
       "ExplorerQuickLook.*",
       "Screenshot.*",
       "ScreenshotCapture.*",
+      "ProblemSheet.*",
+      "StartupSplash.*",
       "Selection.*",
       "SelectionHandlers.*",
       "GoogleLens.*",

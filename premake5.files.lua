@@ -363,6 +363,7 @@ function sumatrapdf_files()
     "Screenshot.*",
     "ScreenshotCapture.*",
     "ProblemSheet.*",
+    "StartupSplash.*",
     "SelectTextKeyboard.*",
     "Selection.*",
     "SelectionHandlers.*",
