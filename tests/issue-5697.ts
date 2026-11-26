@@ -26,6 +26,9 @@ async function requestWithRetry(client: ControlClient): Promise<string> {
 
 export async function testit(): Promise<void> {
   const result = await withControlledSumatra(EXE, (client) => requestWithRetry(client), []);
+  if (result.includes("SumatraPDF") || !result.includes("EduTool")) {
+    throw new Error(`Unexpected application name: ${result}`);
+  }
   console.log(`issue-5697: ${result}`);
 }
 

@@ -26,6 +26,7 @@ namespace trans {
 // used locally, gCurrLangCode is a view into gLangCodes
 static Str gCurrLangCode;
 static int gCurrLangIdx = 0;
+static bool gRequestedKorean = false;
 // for each translation: english string followed by a translation
 static StrVec* gTranslationCache = nullptr;
 
@@ -126,7 +127,7 @@ static void ParseTranslationsTxt(Str d, Str langCode) {
 }
 
 // don't free the result
-Str GetTranslation(Str s) {
+static Str GetCatalogTranslation(Str s) {
     // These local editor labels are not part of the upstream translation catalog.
     if (str::Eq(s, StrL("문제 캡처")) || str::Eq(s, StrL("A4 배치")) || str::Eq(s, StrL("A4 문제 배치")) ||
         str::Eq(s, StrL("원본 색상")) || str::Eq(s, StrL("글꼴 전환"))) {
@@ -167,6 +168,61 @@ Str GetTranslation(Str s) {
     return s;
 }
 
+static Str KoreanHomeLabel(Str s) {
+    const Str labels[][2] = {
+        {StrL("Home"), StrL("홈")},
+        {StrL("&Open..."), StrL("문서 열기(&O)...")},
+        {StrL("Open"), StrL("문서 열기")},
+        {StrL("Search %d files (Ctrl + F)"), StrL("최근 문서 %d개 검색 (Ctrl + F)")},
+        {StrL("Recently Opened"), StrL("최근 문서")},
+        {StrL("Frequently Read"), StrL("자주 여는 문서")},
+        {StrL("Show frequently read"), StrL("자주 여는 문서 표시")},
+        {StrL("Show as thumbnails"), StrL("미리보기로 보기")},
+        {StrL("Show as list"), StrL("목록으로 보기")},
+        {StrL("Command Palette"), StrL("모든 명령")},
+        {StrL("Keyboard Shortcuts"), StrL("단축키 안내")},
+        {StrL("Pin"), StrL("고정")},
+        {StrL("Unpin"), StrL("고정 해제")},
+        {StrL("Remove from Frequently Read"), StrL("최근 문서에서 제거")},
+        {StrL("Page:"), StrL("페이지:")},
+        {StrL("Chapter:"), StrL("장:")},
+        {StrL("Print"), StrL("인쇄")},
+        {StrL("Previous Page"), StrL("이전 페이지")},
+        {StrL("Next Page"), StrL("다음 페이지")},
+        {StrL("Back"), StrL("뒤로")},
+        {StrL("Forward"), StrL("앞으로")},
+        {StrL("Find"), StrL("검색")},
+        {StrL("Zoom Out"), StrL("축소")},
+        {StrL("Zoom In"), StrL("확대")},
+        {StrL("Fit a Single Page"), StrL("한 페이지 맞춤")},
+        {StrL("Fit Width and Show Pages Continuously"), StrL("너비 맞춤 · 연속 보기")},
+        {StrL("Rotate &Left"), StrL("왼쪽으로 회전(&L)")},
+        {StrL("Rotate &Right"), StrL("오른쪽으로 회전(&R)")},
+        {StrL("Read Aloud"), StrL("소리 내어 읽기")},
+        {StrL("Show Menu"), StrL("메뉴 열기")},
+        {StrL("Close"), StrL("닫기")},
+        {StrL("Close Tab"), StrL("탭 닫기")},
+        {StrL("New Tab"), StrL("새 탭")},
+        {StrL("Help"), StrL("도움말")},
+    };
+    for (const auto& pair : labels) {
+        if (str::Eq(s, pair[0])) return pair[1];
+    }
+    return {};
+}
+
+Str GetTranslation(Str s) {
+    if (gRequestedKorean) {
+        Str local = KoreanHomeLabel(s);
+        if (local) return local;
+    }
+    Str translated = GetCatalogTranslation(s);
+    if (str::Contains(translated, StrL("SumatraPDF"))) {
+        return str::ReplaceTemp(translated, StrL("SumatraPDF"), StrL(kAppDisplayName));
+    }
+    return translated;
+}
+
 int GetLangsCount() {
     return gLangsCount;
 }
@@ -183,6 +239,7 @@ static void FallbackToEnglish() {
 }
 
 void SetCurrentLangByCode(Str langCode) {
+    gRequestedKorean = str::Eq(langCode, StrL("kr"));
     if (str::Eq(langCode, gCurrLangCode)) {
         return;
     }
@@ -285,9 +342,5 @@ void Destroy() {
 } // namespace trans
 
 Str Tr(Str s) {
-    Str translated = trans::GetTranslation(s);
-    if (str::Contains(translated, StrL("SumatraPDF"))) {
-        return str::ReplaceTemp(translated, StrL("SumatraPDF"), StrL(kAppName));
-    }
-    return translated;
+    return trans::GetTranslation(s);
 }

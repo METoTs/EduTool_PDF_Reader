@@ -108,13 +108,13 @@ bool WriteUninstallerRegistryInfo(HKEY hkey, bool allUsers, Str installDir) {
     TempStr regPathUninst = GetRegPathUninstTemp(StrL(kAppName));
     // path to installed executable (or "$path,0" to force the first icon)
     ok &= LoggedWriteRegStr(hkey, regPathUninst, StrL("DisplayIcon"), installedExePath);
-    ok &= LoggedWriteRegStr(hkey, regPathUninst, StrL("DisplayName"), StrL(kAppName));
+    ok &= LoggedWriteRegStr(hkey, regPathUninst, StrL("DisplayName"), StrL(kAppDisplayName));
     // version format: "1.2"
     ok &= LoggedWriteRegStr(hkey, regPathUninst, StrL("DisplayVersion"), StrL(CURR_VERSION_STRA));
     // Windows XP doesn't allow to view the version number at a glance,
     // so include it in the DisplayName
     if (!IsWindowsVistaOrGreater()) {
-        TempStr displayName = str::JoinTemp(StrL(kAppName), StrL(" "), StrL(CURR_VERSION_STRA));
+        TempStr displayName = str::JoinTemp(StrL(kAppDisplayName), StrL(" "), StrL(CURR_VERSION_STRA));
         ok &= LoggedWriteRegStr(hkey, regPathUninst, StrL("DisplayName"), displayName);
     }
     // non-recursive because we don't want to count space used for thumbnails
@@ -149,7 +149,7 @@ static bool RegisterForDefaultPrograms(HKEY hkey, Str installedExePath) {
     // L"SOFTWARE\\SumatraPDF\\Capabilities"
     TempStr appCapabilityPath = str::JoinTemp(StrL("SOFTWARE\\"), StrL(kAppName), StrL("\\Capabilities"));
 
-    Str desc = StrL("SumatraPDF is a PDF reader.");
+    Str desc = StrL("EduTool PDF reader and worksheet workspace.");
     ok &= LoggedWriteRegStr(hkey, appCapabilityPath, StrL("ApplicationDescription"), desc);
     // ApplicationName must match the RegisteredApplications value name (kAppName).
     ok &= LoggedWriteRegStr(hkey, appCapabilityPath, StrL("ApplicationName"), StrL(kAppName));

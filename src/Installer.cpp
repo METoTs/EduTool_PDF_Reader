@@ -602,7 +602,7 @@ static TempStr FormatMoveAsideDialogContentTemp(Str fileName, Str path) {
                           "that only a reboot clears.\n\n"
                           "What to try:\n"
                           "• Temporarily exclude the install folder from antivirus / Controlled Folder Access\n"
-                          "• Reboot, then run the installer again before opening SumatraPDF\n"
+                          "• Reboot, then run the installer again before opening EduTool\n"
                           "• Or install to a folder your account can write to (Options)\n\n"
                           "The installer keeps retrying every few seconds. Click Abort to cancel.\n\n"
                           "More help: <a href=\"%s\">Installation documentation</a>")
@@ -615,7 +615,7 @@ static TempStr FormatMoveAsideDialogContentTemp(Str fileName, Str path) {
                       "• Run the installer again and accept the administrator (UAC) prompt\n"
                       "• Temporarily exclude the install folder from antivirus / Controlled Folder Access\n"
                       "• Or install to a folder your account can write to (Options)\n"
-                      "• If it still fails when elevated: reboot, then install before opening SumatraPDF\n\n"
+                      "• If it still fails when elevated: reboot, then install before opening EduTool\n\n"
                       "The installer keeps retrying every few seconds. Click Abort to cancel.\n\n"
                       "More help: <a href=\"%s\">Installation documentation</a>")
                        .s,
@@ -625,11 +625,11 @@ static TempStr FormatMoveAsideDialogContentTemp(Str fileName, Str path) {
                   "Common causes:\n"
                   "• Windows Search Indexer (loads PdfFilter.dll for PDF search)\n"
                   "• File Explorer PDF preview (loads PdfPreview.dll / libsumatrapdf.dll)\n"
-                  "• Another SumatraPDF window or PDF application\n\n"
+                  "• Another EduTool window or PDF application\n\n"
                   "What to try:\n"
                   "• Close Explorer windows that show a PDF preview pane\n"
                   "• Stop the \"Windows Search\" service temporarily (services.msc)\n"
-                  "• Close all SumatraPDF and other PDF apps\n\n"
+                  "• Close all EduTool and other PDF apps\n\n"
                   "The installer keeps retrying every few seconds. Click Abort to cancel.\n\n"
                   "More help: <a href=\"%s\">Installation documentation</a>")
                    .s,
@@ -743,7 +743,7 @@ static bool ShowMoveAsideBlockedDialog(Str path, Str copyPath, Str fileName) {
     }
     cfg.cbSize = sizeof(cfg);
     cfg.hwndParent = gWnd ? gWnd->hwnd : nullptr;
-    cfg.pszWindowTitle = L"SumatraPDF";
+    cfg.pszWindowTitle = L"EduTool";
     cfg.pszMainInstruction = CWStrTemp(fmt(Tr("Cannot update %s").s, fileName));
     cfg.pszContent = CWStrTemp(content);
     cfg.dwFlags = (TASKDIALOG_FLAGS)flags;
@@ -1518,7 +1518,7 @@ static void ShowInstallationFailedUi(HWND hwndParent) {
     }
     dialogConfig.cbSize = sizeof(TASKDIALOGCONFIG);
     dialogConfig.hwndParent = hwndParent;
-    dialogConfig.pszWindowTitle = L"SumatraPDF";
+    dialogConfig.pszWindowTitle = L"EduTool";
     dialogConfig.pszMainInstruction = L"Installation failed";
     dialogConfig.pszContent = CWStrTemp(content);
     dialogConfig.nDefaultButton = IDOK;

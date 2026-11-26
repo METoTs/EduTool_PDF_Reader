@@ -149,8 +149,8 @@ constexpr const WCHAR* kCanvasClassName = L"SUMATRA_PDF_CANVAS";
 
 constexpr const char* kRestrictionsFileName = "sumatrapdfrestrict.ini";
 
-constexpr const char* kSumatraWindowTitle = kAppName;
-constexpr const WCHAR* kSumatraWindowTitleW = L"EduTool_PDF";
+constexpr const char* kSumatraWindowTitle = kAppDisplayName;
+constexpr const WCHAR* kSumatraWindowTitleW = L"EduTool";
 
 // used to show it in debug, but is not very useful,
 // so always disable
@@ -3576,7 +3576,7 @@ static void MaybeShowDefaultAppNotification(MainWindow* win) {
 
     // "SumatraPDF is no longer the default app for opening [pdf](CmdFixDefaultApp .pdf), ..."
     str::Builder sb;
-    sb.Append(StrL("SumatraPDF is no longer the default app for opening "));
+    sb.Append(StrL("EduTool is no longer the default app for opening "));
     int nShow = std::min(len(missing), kMaxDefaultAppLinks);
     for (int i = 0; i < nShow; i++) {
         if (i > 0) {
@@ -10743,7 +10743,7 @@ static void ListPrintersShowResult(ListPrintersResult* d) {
 
     RemoveNotificationsForGroup(parent, kNotifActionResponse);
     // ShowTextInWindow copies text into the edit control before returning.
-    ShowTextInWindow(StrL("SumatraPDF - Printers"), text);
+    ShowTextInWindow(StrL("EduTool - Printers"), text);
     str::Free(text);
 }
 
@@ -11407,7 +11407,7 @@ void LaunchDocumentation(Str docURI) {
         }
 
         SimpleBrowserCreateArgs args;
-        args.title = StrL("SumatraPDF Documentation");
+        args.title = StrL("EduTool Documentation");
         args.url = localUrl;
         HWND parentFrame = ManualBrowserParentFrame();
         gManualBrowserParentHwnd = parentFrame;
@@ -16883,7 +16883,7 @@ For more information see <a href="%s">Failed to load libsumatrapdf.dll</a>.)",
         flags |= TDF_RTL_LAYOUT;
     }
     dialogConfig.cbSize = sizeof(TASKDIALOGCONFIG);
-    dialogConfig.pszWindowTitle = L"SumatraPDF";
+    dialogConfig.pszWindowTitle = L"EduTool";
     dialogConfig.pszMainInstruction = L"Failed to load libsumatrapdf.dll";
     dialogConfig.pszContent = CWStrTemp(msg);
     dialogConfig.nDefaultButton = IDOK;
@@ -16936,11 +16936,11 @@ static bool ForceRunningAsInstaller() {
     }
 
     Str corruptedInstallationConsole = StrL(R"(
-Looks like corrupted installation of SumatraPDF.
+Looks like corrupted installation of EduTool.
 
 Learn more at https://www.sumatrapdfreader.org/docs/Corrupted-installation
 )");
-    Str corruptedInstallation = StrL(R"(Looks like corrupted installation of SumatraPDF.
+    Str corruptedInstallation = StrL(R"(Looks like corrupted installation of EduTool.
 )");
     bool ok = RedirectIOToExistingConsole();
     if (ok) {
@@ -16948,7 +16948,7 @@ Learn more at https://www.sumatrapdfreader.org/docs/Corrupted-installation
         printf("%s", corruptedInstallationConsole.s);
     }
 
-    const auto* title = L"SumatraPDF installer";
+    const auto* title = L"EduTool installer";
     TASKDIALOGCONFIG dialogConfig{};
 
     DWORD flags =
@@ -16994,7 +16994,7 @@ static Str kInstallerHelpTmpl() {
 
 static void ShowInstallerHelp() {
     // Note: translation services aren't initialized at this point, so English only
-    TempStr msg = str::ReplaceTemp(kInstallerHelpTmpl(), StrL("${appName}"), StrL(kAppName));
+    TempStr msg = str::ReplaceTemp(kInstallerHelpTmpl(), StrL("${appName}"), StrL(kAppDisplayName));
 
     bool ok = RedirectIOToExistingConsole();
     if (ok) {
@@ -17011,7 +17011,7 @@ static void ShowInstallerHelp() {
         flags |= TDF_RTL_LAYOUT;
     }
     dialogConfig.cbSize = sizeof(TASKDIALOGCONFIG);
-    dialogConfig.pszWindowTitle = L"SumatraPDF installer usage";
+    dialogConfig.pszWindowTitle = L"EduTool installer usage";
     dialogConfig.pszMainInstruction = CWStrTemp(msg);
     dialogConfig.pszContent =
         LR"(<a href="https://www.sumatrapdfreader.org/docs/Installer-cmd-line-arguments">Read more on website</a>)";
@@ -17498,7 +17498,7 @@ static SeqStrings gToolDescs =
 constexpr int kNoMutool = -1234321; // arbitrary negative value that won't collide with any mutool exit code
 
 // Returns the index into gToolNames if the command line invokes one of the
-// mupdf-derived command-line tools (e.g. `SumatraPDF.exe info file.pdf`), else
+// mupdf-derived command-line tools (e.g. `EduTool_PDF.exe info file.pdf`), else
 // -1. CommandLineToArgvW always returns the program path as argv[0], so the tool
 // name (if any) is argv[1]. This must not depend on how the exe path was spelled
 // on the command line (absolute, relative, short, just the name via PATH).
@@ -17666,12 +17666,12 @@ static int MaybeRunMutool() {
             // Emit the message via raw WriteFile (CRT fwrite is what's broken
             // here) to the inherited stderr handle so it survives the bad pipe.
             if (WasLaunchedByPowershellWithPipeRedirect()) {
-                static Str msg = StrL(R"(SumatraPDF: command-line tools don't work when their output is redirected by
-PowerShell (e.g. `SumatraPDF.exe info file.pdf > out.txt` or `... | more`).
+                static Str msg = StrL(R"(EduTool: command-line tools don't work when their output is redirected by
+PowerShell (e.g. `EduTool_PDF.exe info file.pdf > out.txt` or `... | more`).
 PowerShell pipes a GUI app's output through a pipe that drops the data.
 
 Run the command from cmd.exe instead, e.g.:
-    cmd /c "SumatraPDF.exe info file.pdf > out.txt"
+    cmd /c "EduTool_PDF.exe info file.pdf > out.txt"
 )");
                 HANDLE hErr = GetStdHandle(STD_ERROR_HANDLE);
                 if (hErr && hErr != INVALID_HANDLE_VALUE) {
@@ -18288,7 +18288,7 @@ int APIENTRY WinMain(_In_ HINSTANCE /*hInstance*/, _In_opt_ HINSTANCE /*hPrevIns
             }
         };
         if (!HasEmbeddedLibsumatrapdf()) {
-            printExtractErr(StrL("this is not a SumatraPDF installer, -x option not available"));
+            printExtractErr(StrL("this is not an EduTool installer, -x option not available"));
             HandleRedirectedConsoleOnShutdown();
             return 1;
         }

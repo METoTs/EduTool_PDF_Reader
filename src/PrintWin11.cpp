@@ -1125,7 +1125,7 @@ class Win11PrintSession {
 
         this->hwnd = hwnd;
         TempStr baseName = path::GetBaseNameTemp(engine->FilePath());
-        jobTitle = wstr::Dup(ToWStrTemp(baseName ? baseName : StrL("SumatraPDF document")));
+        jobTitle = wstr::Dup(ToWStrTemp(baseName ? baseName : StrL("EduTool document")));
 
         hr = GetActivationFactory(RuntimeClass_Windows_Graphics_Printing_PrintManager, interop);
         if (SUCCEEDED(hr)) {

@@ -50,7 +50,7 @@ function exeFromArgv(argv: string[]): string {
   const ps = `(Get-Item -LiteralPath '${full}').VersionInfo.ProductName`;
   const p = Bun.spawnSync(["powershell", "-NoProfile", "-Command", ps]);
   const product = p.stdout.toString().trim();
-  if (!/sumatrapdf|edutool_pdf/i.test(product)) {
+  if (!/sumatrapdf|edutool/i.test(product)) {
     bail(`not an EduTool PDF / SumatraPDF executable (ProductName is '${product}'): ${full}`);
   }
   return full;

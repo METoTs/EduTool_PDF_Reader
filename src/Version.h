@@ -58,3 +58,4 @@
 #define kPublisherStr "Krzysztof Kowalczyk"
 
 #define kAppName "EduTool_PDF"
+#define kAppDisplayName "EduTool"
