@@ -1,0 +1,50 @@
+{
+  "guide": "EduTool_기능소개.pdf",
+  "pages": 8,
+  "capture": "현재 로컬 Windows 개발 빌드의 실제 실행 화면",
+  "screens": [
+    {
+      "page": 1,
+      "title": "PDF에서 맞춤 문제지까지",
+      "image": "screenshots/01-reader.png"
+    },
+    {
+      "page": 2,
+      "title": "원본과 문제지를 나란히",
+      "image": "screenshots/02-studio.png"
+    },
+    {
+      "page": 3,
+      "title": "필요한 문제만 영역으로 담기",
+      "image": "screenshots/03-capture.png"
+    },
+    {
+      "page": 4,
+      "title": "위치를 확인한 뒤 배치 확정",
+      "image": "screenshots/04-placement.png"
+    },
+    {
+      "page": 5,
+      "title": "선택했을 때 나타나는 편집 도구",
+      "image": "screenshots/05-selection.png"
+    },
+    {
+      "page": 6,
+      "title": "도구 모음과 메뉴까지 같은 디자인",
+      "image": "screenshots/08-dark.png"
+    },
+    {
+      "page": 7,
+      "title": "프로젝트로 저장해 이어서 편집",
+      "image": "screenshots/09-project-saved.png"
+    },
+    {
+      "page": 8,
+      "title": "완성한 문제지를 PDF로 내보내기",
+      "image": "screenshots/11-exported-pdf.png"
+    }
+  ],
+  "sample_source": "수학_수업자료_예시.pdf",
+  "sample_project": "수학_맞춤문제지.edusheet",
+  "sample_output": "수학_맞춤문제지.pdf"
+}
