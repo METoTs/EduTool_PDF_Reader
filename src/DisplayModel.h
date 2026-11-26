@@ -117,6 +117,7 @@ struct DisplayModel : DocController {
     void ApplyFullscreenDisplayMode(bool enable);
     void SetZoomVirtual(float zoom, Point* fixPt) override;
     float GetZoomVirtual(bool absolute = false) const override;
+    void ZoomToArea(int pageNo, RectF pageArea, Rect screenArea);
     float GetNextZoomStep(float towards) const override;
     void SetViewPortSize(Size size) override;
 

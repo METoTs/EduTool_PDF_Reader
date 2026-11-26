@@ -38,6 +38,7 @@ struct FindBarWnd;
 struct FindWindowWnd;
 struct ToolbarVirt;
 struct ProblemSheet;
+struct PresentationTools;
 
 constexpr int kMaxKeyboardLinkHintLength = 9;
 
@@ -522,6 +523,7 @@ struct MainWindow { // NOLINT(clang-analyzer-optin.performance.Padding)
     // chrome-less always-on-top preview from Explorer Space (issue #2568)
     bool isQuickLook = false;
     PresentationMode presentation = PM_DISABLED;
+    PresentationTools* presentationTools = nullptr;
     int windowStateBeforePresentation = 0;
     bool suppressFrameRedraw = false;
     // whether BeginFrameRedrawSuppression sent WM_SETREDRAW FALSE (it doesn't

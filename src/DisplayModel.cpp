@@ -857,6 +857,13 @@ void DisplayModel::SetUiDpi(int dpi) {
         m = gSettings->comicBookUI.windowMargin;
         sp = gSettings->comicBookUI.pageSpacing;
     }
+    if (EngineMupdfIsPdf(engine)) {
+        constexpr int shadowSpace = 10;
+        m.top += shadowSpace;
+        m.bottom += shadowSpace;
+        m.left += shadowSpace;
+        m.right += shadowSpace;
+    }
     auto scale = [dpi](int n) -> int { return MulDiv(n, dpi, 96); };
     windowMargin = {scale(m.top), scale(m.right), scale(m.bottom), scale(m.left)};
     pageSpacing = {scale(sp.dx), scale(sp.dy)};
@@ -3043,6 +3050,25 @@ float DisplayModel::MaxZoomForDocument() const {
     }
     float maxZoomReal = kMaxCanvasSize / largest;
     return maxZoomReal * 100 / dpiFactor;
+}
+
+void DisplayModel::ZoomToArea(int pageNo, RectF pageArea, Rect screenArea) {
+    if (screenArea.IsEmpty() || viewPort.IsEmpty()) {
+        return;
+    }
+    float scale = std::min((float)viewPort.dx / screenArea.dx, (float)viewPort.dy / screenArea.dy);
+    SetZoomVirtual(limitValue(GetZoomVirtual(true) * scale, kZoomMin, kZoomMax), nullptr);
+
+    // Reproject the page rectangle after layout so its centre stays on screen.
+    Rect rc = CvtToScreen(pageNo, pageArea);
+    int dx = rc.x + rc.dx / 2 - viewPort.dx / 2;
+    int dy = rc.y + rc.dy / 2 - viewPort.dy / 2;
+    if (dx) {
+        ScrollXBy(dx);
+    }
+    if (dy) {
+        ScrollYBy(dy, false);
+    }
 }
 
 void DisplayModel::SetZoomVirtual(float zoomLevel, Point* fixPt) {

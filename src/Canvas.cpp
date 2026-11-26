@@ -86,6 +86,190 @@ void CancelAnnotationResizeRerender(MainWindow* win) {
 
 Kind kNotifAnnotation = "notifAnnotation";
 
+struct PresentationTools {
+    HWND bar = nullptr;
+    PresentationPick pick = PresentationPick::None;
+    int dragPage = 0;
+    Point start;
+    Rect area;
+    ScrollState beforeZoom;
+};
+
+constexpr int kPresentationRevealHeight = 125;
+constexpr int kPresentationBarInset = 23;
+constexpr int kMinPresentationDrag = 12;
+
+static const struct {
+    int cmd;
+    const WCHAR* label;
+    int width;
+} kPresentationButtons[] = {{CmdGoToPrevPage, L"이전", 48},
+                            {CmdGoToPage, L"페이지", 94},
+                            {CmdGoToNextPage, L"다음", 48},
+                            {CmdFindFirst, L"검색", 52},
+                            {CmdZoomToSelection, L"영역 확대", 88},
+                            {CmdCaptureProblem, L"캡처 후 이동", 108},
+                            {CmdOriginalDocumentColors, L"보기 색상", 112},
+                            {CmdTogglePresentationMode, L"발표 종료", 88}};
+
+void StartPagePick(MainWindow* win, PresentationPick pick) {
+    if (!win->AsFixed() || (pick == PresentationPick::Capture && !CanCaptureProblem(win))) return;
+    if (!win->presentationTools) win->presentationTools = new PresentationTools;
+    win->presentationTools->pick = pick;
+    ShowWindow(win->presentationTools->bar, SW_HIDE);
+    HwndSetFocus(win->hwndCanvas);
+    SetCursorCached(IDC_CROSS);
+}
+
+static LRESULT CALLBACK PresentationBarProc(HWND bar, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR data) {
+    auto* win = (MainWindow*)data;
+    if (msg == WM_COMMAND && HIWORD(wp) == BN_CLICKED && GetParent((HWND)lp) == bar) {
+        int cmd = LOWORD(wp);
+        HwndSetFocus(win->hwndFrame);
+        if (cmd == CmdZoomToSelection || cmd == CmdCaptureProblem) {
+            StartPagePick(win, cmd == CmdCaptureProblem ? PresentationPick::Capture : PresentationPick::Zoom);
+        } else {
+            PostMessageW(win->hwndFrame, WM_COMMAND, cmd, 0);
+        }
+        return 0;
+    }
+    return DefSubclassProc(bar, msg, wp, lp);
+}
+
+static HWND CreatePresentationBar(MainWindow* win) {
+    auto instance = GetModuleHandleW(nullptr);
+    HWND bar = CreateWindowExW(0, WC_STATICW, L"발표 도구", WS_CHILD | WS_CLIPCHILDREN | SS_GRAYRECT, 0, 0, 0, 0,
+                               win->hwndCanvas, nullptr, instance, nullptr);
+    if (!bar) {
+        return nullptr;
+    }
+    SetWindowSubclass(bar, PresentationBarProc, 1, (DWORD_PTR)win);
+    for (auto& item : kPresentationButtons) {
+        HWND button = CreateWindowExW(0, WC_BUTTONW, item.label, WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 0, 0, bar,
+                                      (HMENU)(INT_PTR)item.cmd, instance, nullptr);
+        SendMessageW(button, WM_SETFONT, (WPARAM)GetDefaultGuiFont()->GetHFont(), FALSE);
+    }
+    return bar;
+}
+
+static void LayoutPresentationBar(MainWindow* win) {
+    HWND bar = win->presentationTools->bar;
+    int page = win->ctrl->CurrentPageNo();
+    int count = win->ctrl->PageCount();
+    HwndSetText(GetDlgItem(bar, CmdGoToPage), fmt("%d / %d", page, count));
+    EnableWindow(GetDlgItem(bar, CmdGoToPrevPage), page > 1);
+    EnableWindow(GetDlgItem(bar, CmdGoToNextPage), page < count);
+    SetWindowTextW(GetDlgItem(bar, CmdOriginalDocumentColors),
+                   gSettings->originalDocumentColors ? L"원본 → 청칠판" : L"청칠판 → 원본");
+    EnableWindow(GetDlgItem(bar, CmdCaptureProblem), CanCaptureProblem(win));
+    Rect canvas = HwndClientRect(win->hwndCanvas);
+    int gap = DpiScale(3);
+    int x = gap;
+    int h = DpiScale(38);
+    for (auto& item : kPresentationButtons) {
+        int w = DpiScale(item.width);
+        MoveWindow(GetDlgItem(bar, item.cmd), x, gap, w, h - 2 * gap, TRUE);
+        x += w + gap;
+    }
+    int w = x;
+    SetWindowPos(bar, HWND_TOP, (canvas.dx - w) / 2, canvas.dy - h - DpiScale(kPresentationBarInset), w, h,
+                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+
+void RefreshPresentationBar(MainWindow* win) {
+    if (win->presentationTools && IsWindowVisible(win->presentationTools->bar) && win->AsFixed()) {
+        LayoutPresentationBar(win);
+    }
+}
+
+static void UpdatePresentationBar(MainWindow* win, Point pt) {
+    PresentationTools* tools = win->presentationTools;
+    Rect canvas = HwndClientRect(win->hwndCanvas);
+    bool reveal = pt.y >= canvas.dy - DpiScale(kPresentationRevealHeight) && canvas.Contains(pt) &&
+                  win->mouseAction == MouseAction::None && !IsPickingPresentationArea(win);
+    if (!reveal) {
+        if (tools && IsWindowVisible(tools->bar)) {
+            ShowWindow(tools->bar, SW_HIDE);
+        }
+        return;
+    }
+    if (!tools) {
+        win->presentationTools = tools = new PresentationTools;
+    }
+    if (!tools->bar) tools->bar = CreatePresentationBar(win);
+    if (tools->bar && !IsWindowVisible(tools->bar)) {
+        LayoutPresentationBar(win);
+    }
+}
+
+static void EndPresentationDrag(MainWindow* win) {
+    auto* tools = win->presentationTools;
+    bool dragging = tools->dragPage != 0;
+    tools->dragPage = 0;
+    tools->pick = PresentationPick::None;
+    tools->area = {};
+    if (dragging && GetCapture() == win->hwndCanvas) {
+        ReleaseCapture();
+    }
+    SetCursorCached(IDC_ARROW);
+    HwndInvalidate(win->hwndCanvas);
+}
+
+bool IsPickingPresentationArea(MainWindow* win) {
+    return win->presentationTools && win->presentationTools->pick != PresentationPick::None;
+}
+
+bool EscapePresentationTool(MainWindow* win) {
+    auto* tools = win->presentationTools;
+    if (!tools) {
+        return false;
+    }
+    if (IsPickingPresentationArea(win)) {
+        EndPresentationDrag(win);
+        return true;
+    }
+    auto* dm = win->AsFixed();
+    if (!dm || !tools->beforeZoom.page) {
+        return false;
+    }
+    ScrollState saved = tools->beforeZoom;
+    tools->beforeZoom = {};
+    dm->SetZoomVirtual(saved.zoom, nullptr);
+    dm->SetScrollState(saved);
+    return true;
+}
+
+void HidePresentationBar(MainWindow* win) {
+    if (auto* tools = win->presentationTools) {
+        if (IsPickingPresentationArea(win)) {
+            EndPresentationDrag(win);
+        }
+        ShowWindow(tools->bar, SW_HIDE);
+    }
+}
+
+void ClosePresentationTools(MainWindow* win) {
+    auto* tools = win->presentationTools;
+    if (!tools) {
+        return;
+    }
+    if (IsPickingPresentationArea(win)) {
+        EndPresentationDrag(win);
+    }
+    win->presentationTools = nullptr;
+    DestroyWindow(tools->bar);
+    delete tools;
+}
+
+static Rect PresentationDragRect(MainWindow* win, Point pt) {
+    auto* tools = win->presentationTools;
+    PageInfo* page = win->AsFixed()->GetPageInfo(tools->dragPage);
+    if (!page || !page->isShown || page->visibleRatio <= 0) {
+        return {};
+    }
+    return Rect::FromXY(tools->start, pt).Intersect(page->pageOnScreen).Intersect(HwndClientRect(win->hwndCanvas));
+}
+
 constexpr int kRenderDelayShowNotif = 500;
 
 //--- laser pointer (CmdToggleLaserPointer)
@@ -1758,6 +1942,18 @@ static Annotation* AnnotationLockingMouse(MainWindow* win) {
 static bool gPressOnlyDeselected = false;
 
 static void OnMouseMove(MainWindow* win, int x, int y, WPARAM key) {
+    if (win->presentation == PM_ENABLED && win->AsFixed()) {
+        UpdatePresentationBar(win, {x, y});
+    }
+    if (IsPickingPresentationArea(win)) {
+        auto* tools = win->presentationTools;
+        SetCursorCached(IDC_CROSS);
+        if (tools->dragPage) {
+            tools->area = PresentationDragRect(win, {x, y});
+            HwndInvalidate(win->hwndCanvas);
+        }
+        return;
+    }
     if (ReadingBarOnMouseMove(win, x, y)) {
         return;
     }
@@ -2276,6 +2472,17 @@ static void OpenOrSelectEditAnnotation(WindowTab* tab, Annotation* annot, Point 
 }
 
 static void OnMouseLeftButtonDown(MainWindow* win, int x, int y, WPARAM key) {
+    auto* tools = win->presentationTools;
+    if (IsPickingPresentationArea(win)) {
+        tools->start = {x, y};
+        auto* dm = win->AsFixed();
+        int page = dm->GetPageNoByPoint(tools->start);
+        if (dm->ValidPageNo(page)) {
+            tools->dragPage = page;
+            SetCapture(win->hwndCanvas);
+        }
+        return;
+    }
     // lf("Left button clicked on %d %d", x, y);
     gPressOnlyDeselected = false;
     if (IsRightDragging(win)) {
@@ -2556,6 +2763,31 @@ static void OnMouseLeftButtonDown(MainWindow* win, int x, int y, WPARAM key) {
 }
 
 static void OnMouseLeftButtonUp(MainWindow* win, int x, int y, WPARAM key) {
+    auto* tools = win->presentationTools;
+    if (IsPickingPresentationArea(win)) {
+        int page = tools->dragPage;
+        if (!page) {
+            return;
+        }
+        Rect area = PresentationDragRect(win, {x, y});
+        PresentationPick pick = tools->pick;
+        EndPresentationDrag(win);
+        if (area.dx < DpiScale(kMinPresentationDrag) || area.dy < DpiScale(kMinPresentationDrag)) {
+            return;
+        }
+        if (pick == PresentationPick::Capture) {
+            KillTimer(win->hwndCanvas, kHideCursorTimerID);
+            ShowProblemOnBoard(win, page, area);
+            return;
+        }
+        auto* dm = win->AsFixed();
+        if (!tools->beforeZoom.page) {
+            tools->beforeZoom = dm->GetScrollState();
+            tools->beforeZoom.zoom = dm->GetZoomVirtual();
+        }
+        dm->ZoomToArea(page, dm->CvtFromScreen(area, page), area);
+        return;
+    }
     if (ReadingBarOnLeftUp(win)) {
         return;
     }
@@ -2805,6 +3037,10 @@ static void OnMouseLeftButtonUp(MainWindow* win, int x, int y, WPARAM key) {
 bool gDisableInteractiveInverseSearch = false;
 
 static void OnMouseLeftButtonDblClk(MainWindow* win, int x, int y, WPARAM key) {
+    if (IsPickingPresentationArea(win)) {
+        OnMouseLeftButtonDown(win, x, y, key);
+        return;
+    }
     // lf("Left button clicked on %d %d", x, y);
     if (AnnotationPlacementOnLeftDblClk(win, Point{x, y})) {
         return;
@@ -4110,6 +4346,11 @@ static void OnPaintDocument(MainWindow* win) {
     }
     DrawCanvasKeyboardFocusIfNeeded(win, hdc);
 
+    if (auto* tools = win->presentationTools; tools && !tools->area.IsEmpty()) {
+        RECT rc = ToRECT(tools->area);
+        DrawFocusRect(hdc, &rc);
+    }
+
     EndPaint(win->hwndCanvas, &ps);
     win->ShowFrameRateDur(TimeSinceInMs(t));
 }
@@ -4215,6 +4456,10 @@ static LRESULT OnSetCursorMouseNone(MainWindow* win, HWND hwnd) {
 }
 
 static LRESULT OnSetCursor(MainWindow* win, HWND hwnd) {
+    if (IsPickingPresentationArea(win)) {
+        SetCursorCached(IDC_CROSS);
+        return TRUE;
+    }
     ReportIf(win->hwndCanvas != hwnd);
     if (ReadingBarOnSetCursor(win)) {
         win->DeleteToolTip();
@@ -5238,6 +5483,9 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
             return 0;
 
         case WM_CAPTURECHANGED:
+            if (win->presentationTools && win->presentationTools->dragPage) {
+                EndPresentationDrag(win);
+            }
             ReadingBarCancelDrag(win);
             return 0;
 
@@ -5651,7 +5899,9 @@ static void OnTimer(MainWindow* win, HWND hwnd, WPARAM timerId) {
             KillTimer(hwnd, kHideCursorTimerID);
             // a laser pointer that disappears when you stop moving it would be
             // useless, so it opts out of the presentation-mode cursor hiding
-            if (win->InPresentation() && !IsLaserPointerActive()) {
+            if (win->InPresentation() && !IsLaserPointerActive() &&
+                !(win->presentationTools &&
+                  (IsPickingPresentationArea(win) || IsWindowVisible(win->presentationTools->bar)))) {
                 // logf("hiding cursor because win->presentations\n");
                 SetCursor((HCURSOR) nullptr);
             }
@@ -6284,6 +6534,7 @@ LRESULT CALLBACK WndProcCanvas(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     logf("redraw: WM_SIZE hwnd=0x%p (canvas) size=(%d,%d)\n", hwnd, rc.dx, rc.dy);
                 }
                 win->UpdateCanvasSize();
+                RefreshPresentationBar(win);
                 if (win->IsCurrentTabAbout()) {
                     HomePageRelayout(win);
                 }

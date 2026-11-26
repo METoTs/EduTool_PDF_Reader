@@ -94,10 +94,24 @@ enum SheetButton {
     WorkspaceContents,
     WorkspacePrint,
     WorkspacePresent,
+    CaptureTabs,
+    CaptureRows,
+    CaptureBlank,
+    CaptureOpen,
+    CaptureUp,
+    CaptureDown,
+    CaptureDelete,
+    CaptureSave,
+    CaptureProjectSave,
+    CaptureProjectOpen,
+    CaptureGrid,
+    CaptureGridToggle,
     SheetText,
     SourceAdd,
     SourceReplace,
     SourcePicker,
+    ReaderZoom,
+    ReaderCapture,
     ReaderColors,
     SheetDuplicate,
     SheetStyle,
@@ -140,10 +154,48 @@ struct SheetClip {
     SheetWords words;
 };
 
+struct BoardCapture {
+    Str png;
+    Gdiplus::Image* thumbnail;
+    BoardState board;
+    PageInk* ink = nullptr;
+    int sourcePage = 0;
+    int number;
+
+    bool IsBlank() const { return sourcePage == 0; }
+};
+
+struct CaptureList {
+    Vec<BoardCapture> items;
+    int nextNumber = 1;
+    int selected = -1;
+    bool visible = false;
+};
+
+static void FreeBoardCapture(BoardCapture& capture) {
+    str::Free(capture.png);
+    delete capture.thumbnail;
+    delete capture.ink;
+}
+
+void ClearCaptureList(CaptureList*& list) {
+    if (!list) {
+        return;
+    }
+    for (auto& capture : list->items) {
+        FreeBoardCapture(capture);
+    }
+    delete list;
+    list = nullptr;
+}
+
 struct ProblemSheet {
     MainWindow* win = nullptr;
     HWND hwnd = nullptr;
     HWND workspace = nullptr;
+    CaptureList* displayedList = nullptr;
+    int displayedCount = -1;
+    bool grid = false;
     bool thumbs = false;
     bool studio = false;
     bool workspaceActive = false;
@@ -235,7 +287,8 @@ static void PaperText(HDC dc, HFONT font, Str text, Rect r, COLORREF color, UINT
 
 static void PaintPaperButton(ProblemSheet* s, DRAWITEMSTRUCT* item) {
     WorkspaceColors c = ThemeWorkspaceColors();
-    bool primary = item->CtlID == SheetSave || item->CtlID == SheetConfirm || item->CtlID == WorkspacePresent;
+    bool primary = item->CtlID == SheetSave || item->CtlID == SheetConfirm || item->CtlID == WorkspacePresent ||
+                   item->CtlID == CaptureSave;
     bool selected = (item->CtlID == WorkspaceReader && !s->studio) || (item->CtlID == WorkspaceStudio && s->studio);
     bool hot = GetPropW(item->hwndItem, L"EduToolHot") != nullptr || (item->itemState & ODS_SELECTED);
     bool projectAction = item->CtlID == SheetProjectOpen || item->CtlID == SheetProjectSave || item->CtlID == SheetSave;
@@ -775,6 +828,25 @@ static bool AddSheetPage(PdfCreator& creator, ProblemSheet* s, int page) {
     return ok;
 }
 
+static TempStr CaptureLabel(const BoardCapture& cap) {
+    if (cap.IsBlank()) return fmt("캡처 %d  ·  빈 페이지", cap.number);
+    return fmt("캡처 %d  ·  원본 %d쪽", cap.number, cap.sourcePage);
+}
+
+static bool AddCapturePage(PdfCreator& creator, const BoardCapture& cap) {
+    constexpr float scale = kPointsPerInch / USER_DEFAULT_SCREEN_DPI;
+    Rect area = cap.board.limits;
+    if (area.IsEmpty()) return false;
+    Vec<PdfPageImage> images;
+    if (!cap.IsBlank()) {
+        Rect pic = cap.board.picture;
+        if (pic.IsEmpty() || len(cap.png) == 0) return false;
+        RectF bounds{(pic.x - area.x) * scale, (pic.y - area.y) * scale, pic.dx * scale, pic.dy * scale};
+        VecAppend(images, {nullptr, bounds, cap.png});
+    }
+    return creator.AddPageFromImages({area.dx * scale, area.dy * scale}, images, cap.board.BackgroundColor(), cap.ink);
+}
+
 static TempStr StageExportPdf(PdfCreator& creator, Str folder) {
     WCHAR temp[MAX_PATH];
     if (!GetTempFileNameW(ToWStrTemp(folder).s, L"edu", 0, temp)) return {};
@@ -803,11 +875,11 @@ static TempStr PublishPageFile(Str folder, Str temp, Str prefix, int& number) {
     return {};
 }
 
-static bool SavePageFiles(ProblemSheet* s, const Vec<int>& pages, Str folder) {
+static bool SavePageFiles(ProblemSheet* s, const CaptureList* list, const Vec<int>& pages, Str folder) {
     StrVec files;
     for (int page : pages) {
         PdfCreator creator;
-        bool ok = AddSheetPage(creator, s, page - 1);
+        bool ok = list ? AddCapturePage(creator, list->items[page - 1]) : AddSheetPage(creator, s, page - 1);
         if (!ok) break;
         TempStr temp = StageExportPdf(creator, folder);
         if (len(temp) == 0) break;
@@ -817,7 +889,7 @@ static bool SavePageFiles(ProblemSheet* s, const Vec<int>& pages, Str folder) {
     if (len(files) == len(pages)) {
         int number = 0;
         for (int i = 0; i < len(files); i++) {
-            TempStr dest = PublishPageFile(folder, files[i], StrL("문제지"), number);
+            TempStr dest = PublishPageFile(folder, files[i], list ? StrL("캡처") : StrL("문제지"), number);
             if (len(dest) == 0) break;
             files.SetAt(i, dest);
             if (i + 1 == len(files)) return true;
@@ -827,10 +899,15 @@ static bool SavePageFiles(ProblemSheet* s, const Vec<int>& pages, Str folder) {
     return false;
 }
 
-static TempStr ChooseExportPath(HWND owner) {
+enum class PdfContents {
+    Sheet,
+    Captures
+};
 
+static TempStr ChooseExportPath(HWND owner, PdfContents contents) {
+    bool captures = contents == PdfContents::Captures;
     WCHAR path[MAX_PATH];
-    wcscpy_s(path, L"EduTool_문제지.pdf");
+    wcscpy_s(path, captures ? L"EduTool_캡처.pdf" : L"EduTool_문제지.pdf");
     OPENFILENAMEW ofn{};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = owner;
@@ -838,39 +915,50 @@ static TempStr ChooseExportPath(HWND owner) {
     ofn.nMaxFile = dimof(path);
     ofn.lpstrFilter = L"PDF 파일 (*.pdf)\0*.pdf\0\0";
     ofn.lpstrDefExt = L"pdf";
-    ofn.lpstrTitle = L"A4 문제지 PDF 저장";
+    ofn.lpstrTitle = captures ? L"캡처 목록 PDF 저장" : L"A4 문제지 PDF 저장";
     ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     return GetSaveFileNameW(&ofn) ? ToUtf8Temp(path) : Str{};
 }
 
-static void SaveWorkspacePdf(ProblemSheet* s) {
-    if (!CanAccessDisk()) return;
-    if (s->pending >= 0) {
+static void SaveWorkspacePdf(ProblemSheet* s, PdfContents contents) {
+    WindowTab* tab = s->win->CurrentTab();
+    CaptureList* list = tab ? tab->captureList : nullptr;
+    bool captures = contents == PdfContents::Captures;
+    if (!CanAccessDisk() || (captures && (!list || !len(list->items)))) return;
+    if (!captures && s->pending >= 0) {
         SheetMessage(s, L"배치 중인 캡처의 위치를 ‘배치 확정’으로 먼저 확정해 주세요.");
         return;
     }
     HWND ownerHwnd = s->win->hwndFrame;
     Vec<int> pages;
+    Vec<int> numbers;
     StrVec labels;
-    for (int i = 1; i <= s->pages; i++) labels.Append(fmt("A4 문제지 %d쪽", i));
-    auto output = ChooseCapturePages(ownerHwnd, labels, pages, L"저장할 문제지 선택");
+    if (captures) {
+        for (const BoardCapture& cap : list->items) {
+            VecAppend(numbers, cap.number);
+            labels.Append(fmt("%d.  %s", len(numbers), CaptureLabel(cap)));
+        }
+    } else {
+        for (int i = 1; i <= s->pages; i++) labels.Append(fmt("A4 문제지 %d쪽", i));
+    }
+    auto output = ChooseCapturePages(ownerHwnd, labels, pages, captures ? L"저장할 캡처 선택" : L"저장할 문제지 선택");
     if (output == CapturePdfOutput::Cancel || !IsWindow(ownerHwnd)) return;
     TempStr dest = output == CapturePdfOutput::Separate
-                       ? ChooseCaptureFolder(ownerHwnd, L"문제지 PDF 저장 폴더")
-                       : ChooseExportPath(ownerHwnd);
+                       ? ChooseCaptureFolder(ownerHwnd, captures ? L"캡처 PDF 저장 폴더" : L"문제지 PDF 저장 폴더")
+                       : ChooseExportPath(ownerHwnd, contents);
     if (len(dest) == 0) return;
     MainWindow* owner = FindMainWindowByHwnd(ownerHwnd);
-    if (!owner || owner->problemSheet != s) {
+    if (!owner || owner->problemSheet != s || (captures && (owner->CurrentTab() != tab || tab->captureList != list))) {
         return;
     }
     for (int page : pages) {
-        if (page > s->pages) {
+        if (captures ? page > len(list->items) || list->items[page - 1].number != numbers[page - 1] : page > s->pages) {
             SheetMessage(s, L"목록이 변경되었습니다. 저장할 페이지를 다시 선택해 주세요.");
             return;
         }
     }
     if (output == CapturePdfOutput::Separate) {
-        if (!SavePageFiles(s, pages, dest))
+        if (!SavePageFiles(s, captures ? list : nullptr, pages, dest))
             SheetMessage(s, L"개별 PDF를 저장하지 못했습니다. 저장 폴더를 확인해 주세요.");
         return;
     }
@@ -885,14 +973,14 @@ static void SaveWorkspacePdf(ProblemSheet* s) {
     PdfCreator creator;
     bool ok = true;
     for (int page : pages) {
-        ok = AddSheetPage(creator, s, page - 1);
+        ok = captures ? AddCapturePage(creator, list->items[page - 1]) : AddSheetPage(creator, s, page - 1);
         if (!ok) break;
     }
     if (!ok || !WriteExportPdf(creator, dest)) {
         SheetMessage(s, L"PDF를 저장하지 못했습니다. 저장 경로와 파일 사용 여부를 확인해 주세요.");
         return;
     }
-    SheetChanged(s);
+    if (!captures) SheetChanged(s);
 }
 
 enum class ProjectSave {
@@ -1223,7 +1311,7 @@ static void SheetCommand(ProblemSheet* s, int command) {
             HideSheet(s);
             break;
         case SheetSave:
-            SaveWorkspacePdf(s);
+            SaveWorkspacePdf(s, PdfContents::Sheet);
             break;
         case SheetSaveAs:
         case SheetProjectSave:
@@ -1733,6 +1821,342 @@ static void MovePaperButton(ProblemSheet* s, int id, int x, int y, int width, in
     MoveWindow(GetDlgItem(s->workspace, id), x, y, DpiScale(width), DpiScale(height), TRUE);
 }
 
+static CaptureList* ActiveCaptureList(ProblemSheet* s) {
+    WindowTab* tab = s->win->CurrentTab();
+    return tab ? tab->captureList : nullptr;
+}
+
+static bool InCaptureList(ProblemSheet* s) {
+    CaptureList* list = ActiveCaptureList(s);
+    return !s->studio && list && list->visible;
+}
+
+static BoardBackground NewBoardBackground() {
+    CaptureBackgroundMode mode = GetCaptureBackgroundMode();
+    bool white = mode == CaptureBackgroundMode::White ||
+                 (mode == CaptureBackgroundMode::Follow && gSettings->originalDocumentColors);
+    return white ? BoardBackground::White : BoardBackground::Green;
+}
+
+static void AppendCapture(ProblemSheet* s, BoardCapture& cap) {
+    WindowTab* tab = s->win->CurrentTab();
+    if (!tab->captureList) tab->captureList = new CaptureList();
+    CaptureList* list = tab->captureList;
+    cap.number = list->nextNumber++;
+    VecAppend(list->items, cap);
+    list->selected = len(list->items) - 1;
+    s->displayedList = nullptr;
+}
+
+static void AddBlankCapture(ProblemSheet* s) {
+    if (!InCaptureList(s)) return;
+    BoardCapture cap{};
+    cap.board.background = NewBoardBackground();
+    cap.board.limits = CaptureBoardLimits(HwndGetFullscreenRect(s->win->hwndFrame).Size());
+    AppendCapture(s, cap);
+    LayoutWorkspace(s);
+    SetFocus(GetDlgItem(s->workspace, s->grid ? CaptureGrid : CaptureRows));
+}
+
+static Gdiplus::Image* CaptureThumb(Gdiplus::Bitmap* image) {
+    float scale = std::min(1.f, 192.f / std::max(image->GetWidth(), image->GetHeight()));
+    return image->GetThumbnailImage(std::max(1U, (UINT)roundf(image->GetWidth() * scale)),
+                                    std::max(1U, (UINT)roundf(image->GetHeight() * scale)));
+}
+
+static i64 CaptureStorage(int pngBytes, int width, int height, int inkPoints) {
+    return sizeof(BoardCapture) + sizeof(PageInk) + (i64)pngBytes + 4LL * width * height +
+           (i64)inkPoints * sizeof(InkPoint);
+}
+constexpr Str kCaptureMagic = StrL("EduToolCaptures");
+static bool WriteCaptureProject(const CaptureList& list, Str path) {
+    ByteWriterLE out;
+    out.d.Append(kCaptureMagic);
+    out.Write32(1);
+    out.Write32(len(list.items));
+    out.Write32(list.selected + 1);
+    i64 budget = 0;
+    for (const BoardCapture& cap : list.items) {
+        PageInk* ink = cap.ink;
+        int n = ink ? len(ink->points) : 0;
+        int w = cap.thumbnail ? (int)cap.thumbnail->GetWidth() : 0,
+            h = cap.thumbnail ? (int)cap.thumbnail->GetHeight() : 0;
+        budget += CaptureStorage(len(cap.png), w, h, n);
+        if (budget > kMaxProjectFileBytes || (i64)out.Size() + 64 + len(cap.png) + 11LL * n > kMaxProjectFileBytes)
+            return false;
+        out.Write32(cap.number);
+        out.Write32(cap.sourcePage);
+        out.Write8((u8)cap.board.background);
+        for (Rect r : {cap.board.limits, cap.board.picture}) {
+            out.Write32(r.x);
+            out.Write32(r.y);
+            out.Write32(r.dx);
+            out.Write32(r.dy);
+        }
+        out.Write32(len(cap.png));
+        out.d.Append(cap.png);
+        InkStyle pen = ink ? ink->pen : InkStyle{};
+        out.Write8x2(pen.colorIndex, pen.widthIndex);
+        out.Write32(n);
+        if (ink)
+            for (const auto& pt : ink->points) {
+                WriteSheetFloat(out, pt.position.x);
+                WriteSheetFloat(out, pt.position.y);
+                out.Write8(pt.startsStroke);
+                out.Write8x2(pt.style.colorIndex, pt.style.widthIndex);
+            }
+    }
+    return WriteProjectFile(path, out);
+}
+
+static bool ReadInkStyle(ByteReader& in, InkStyle& style) {
+    style.colorIndex = in.UInt8();
+    style.widthIndex = in.UInt8();
+    return in.IsOk() && style.colorIndex < dimof(InkStyle::colors) && style.widthIndex < dimof(InkStyle::widths);
+}
+
+static bool ParseCaptureProject(CaptureList& list, Str data) {
+    if (!str::StartsWith(data, kCaptureMagic)) return false;
+    ByteReader in(data);
+    in.Skip(len(kCaptureMagic));
+    if (in.UInt32LE() != 1) return false;
+    u32 count = in.UInt32LE(), selected = in.UInt32LE();
+    if (!count || count > (u32)len(data) / 51 || selected > count) return false;
+    i64 budget = (i64)count * CaptureStorage(0, 0, 0, 0);
+    if (budget > kMaxProjectFileBytes) return false;
+    for (u32 i = 0; i < count; i++) {
+        BoardCapture* cap = VecAppendBlanks(list.items, 1);
+        if (!cap) return false;
+        *cap = BoardCapture{};
+        cap->number = (int)in.UInt32LE();
+        cap->sourcePage = (int)in.UInt32LE();
+        int bg = in.UInt8();
+        if (cap->number <= 0 || cap->number >= INT_MAX - 1 || cap->sourcePage < 0 || bg > 1) return false;
+        list.nextNumber = std::max(list.nextNumber, cap->number + 1);
+        cap->board.background = (BoardBackground)bg;
+        for (Rect* r : {&cap->board.limits, &cap->board.picture}) {
+            r->x = (int)in.UInt32LE();
+            r->y = (int)in.UInt32LE();
+            r->dx = (int)in.UInt32LE();
+            r->dy = (int)in.UInt32LE();
+            for (int value : {r->x, r->y, r->dx, r->dy})
+                if (value < 0 || value > 65535) return false;
+        }
+        Rect limits = cap->board.limits, pic = cap->board.picture;
+        if (limits.IsEmpty() || (!cap->IsBlank() && (pic.IsEmpty() || pic.Intersect(limits) != pic))) return false;
+        u32 bytes = in.UInt32LE();
+        if (!in.IsOk() || bytes > (u32)(len(data) - in.Offset()) || cap->IsBlank() != (bytes == 0)) return false;
+        if (bytes) {
+            Str png(data.s + in.Offset(), (int)bytes);
+            FileTypeInfo info = GuessFileInfoFromData(png);
+            bool valid = info.ft == FileType::Png && info.hasImageSize && info.imageDx > 0 && info.imageDy > 0 &&
+                         (i64)info.imageDx * info.imageDy <= kMaxCapturePixels;
+            FreeFileTypeInfo(&info);
+            if (!valid) return false;
+            AutoDelete<Gdiplus::Bitmap> bitmap(NewGdiplusBitmapFromPixmap(PixmapFromData(png)));
+            if (!bitmap) return false;
+            cap->thumbnail = CaptureThumb(bitmap);
+            cap->png = str::Dup(png);
+            if (!cap->thumbnail || !len(cap->png)) return false;
+            budget += bytes + 4LL * cap->thumbnail->GetWidth() * cap->thumbnail->GetHeight();
+            in.Skip((int)bytes);
+        }
+        cap->ink = new PageInk();
+        if (!ReadInkStyle(in, cap->ink->pen)) return false;
+        u32 points = in.UInt32LE();
+        budget += (i64)points * sizeof(InkPoint);
+        if (budget > kMaxProjectFileBytes || !in.IsOk() || points > (u32)(len(data) - in.Offset()) / 11 ||
+            !VecResize(cap->ink->points, (int)points))
+            return false;
+        for (auto& point : cap->ink->points) {
+            point.position.x = ReadSheetFloat(in);
+            point.position.y = ReadSheetFloat(in);
+            u8 start = in.UInt8();
+            point.startsStroke = start == 1;
+            if (start > 1 || !isfinite(point.position.x) || !isfinite(point.position.y) ||
+                fabsf(point.position.x) > 65535 || fabsf(point.position.y) > 65535 || !ReadInkStyle(in, point.style))
+                return false;
+        }
+        if (points && !cap->ink->points[0].startsStroke) return false;
+    }
+    list.visible = true;
+    list.selected = selected ? (int)selected - 1 : 0;
+    return in.IsOk() && in.Offset() == len(data);
+}
+
+static void CaptureProject(ProblemSheet* s, int action) {
+    if (!CanAccessDisk() || !InCaptureList(s)) return;
+    bool save = action == CaptureProjectSave;
+    HWND owner = s->win->hwndFrame;
+    WindowTab* tab = s->win->CurrentTab();
+    WCHAR path[MAX_PATH] = {};
+    OPENFILENAMEW ofn{sizeof(ofn)};
+    ofn.hwndOwner = owner;
+    ofn.lpstrFile = path;
+    ofn.nMaxFile = dimof(path);
+    ofn.lpstrFilter = L"EduTool 캡처 목록 (*.educap)\0*.educap\0\0";
+    ofn.lpstrDefExt = L"educap";
+    ofn.lpstrTitle = save ? L"캡처 목록 저장" : L"캡처 목록 불러오기";
+    ofn.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+    if (!(save ? GetSaveFileNameW(&ofn) : GetOpenFileNameW(&ofn))) return;
+    MainWindow* win = FindMainWindowByHwnd(owner);
+    if (!win || win->problemSheet != s || win->CurrentTab() != tab || !tab->captureList) return;
+    Str dest = ToUtf8Temp(path);
+    if (save) {
+        if (!str::EqI(path::GetExtTemp(dest), StrL(".educap")) || !WriteCaptureProject(*tab->captureList, dest))
+            SheetMessage(s, L"캡처 목록을 .educap 파일로 저장하지 못했습니다.");
+        return;
+    }
+    CaptureList* loaded = new CaptureList();
+    file::Mapping mapping;
+    bool ok = false;
+    if (file::MemoryMap(dest, &mapping)) {
+        ok = mapping.size > 0 && mapping.size <= kMaxProjectFileBytes &&
+             ParseCaptureProject(*loaded, Str((char*)mapping.data, (int)mapping.size));
+        file::MemoryUnmap(&mapping);
+    }
+    if (!ok)
+        SheetMessage(s, L"캡처 목록 파일이 손상되었거나 지원하지 않는 형식입니다.");
+    else if (!len(tab->captureList->items) || MessageBoxW(owner, L"현재 캡처 목록을 불러온 목록으로 교체할까요?",
+                                                          L"캡처 목록 불러오기", MB_OKCANCEL) == IDOK) {
+        win = FindMainWindowByHwnd(owner);
+        if (win && win->problemSheet == s && win->CurrentTab() == tab) {
+            std::swap(tab->captureList, loaded);
+            s->displayedList = nullptr;
+            LayoutWorkspace(s);
+        }
+    }
+    ClearCaptureList(loaded);
+}
+
+static void EnableCaptureActions(ProblemSheet* s, CaptureList* list) {
+    int i = list ? list->selected : -1;
+    EnableWindow(GetDlgItem(s->workspace, CaptureProjectOpen), CanAccessDisk());
+    EnableWindow(GetDlgItem(s->workspace, CaptureProjectSave), list && len(list->items) && CanAccessDisk());
+    EnableWindow(GetDlgItem(s->workspace, CaptureOpen), i >= 0);
+    EnableWindow(GetDlgItem(s->workspace, CaptureUp), i > 0);
+    EnableWindow(GetDlgItem(s->workspace, CaptureDown), i >= 0 && i + 1 < len(list->items));
+    EnableWindow(GetDlgItem(s->workspace, CaptureDelete), i >= 0);
+    EnableWindow(GetDlgItem(s->workspace, CaptureSave), list && len(list->items) > 0 && CanAccessDisk());
+}
+
+static void FillCaptureRows(ProblemSheet* s, CaptureList* list) {
+    HWND rows = GetDlgItem(s->workspace, s->grid ? CaptureGrid : CaptureRows);
+    SendMessageW(rows, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(rows, LB_RESETCONTENT, 0, 0);
+    if (list) {
+        for (const auto& cap : list->items) {
+            SendMessageW(rows, LB_ADDSTRING, 0, (LPARAM)ToWStrTemp(CaptureLabel(cap)).s);
+        }
+        SendMessageW(rows, LB_SETCURSEL, list->selected, 0);
+    }
+    SendMessageW(rows, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(rows, nullptr, TRUE);
+    s->displayedList = list;
+}
+
+static void PaintCaptureRow(ProblemSheet* s, const DRAWITEMSTRUCT& item) {
+    CaptureList* list = ActiveCaptureList(s);
+    if (!list || item.itemID >= (UINT)len(list->items)) {
+        return;
+    }
+    const BoardCapture& cap = list->items[item.itemID];
+    WorkspaceColors c = ThemeWorkspaceColors();
+    bool selected = item.itemState & ODS_SELECTED;
+    Rect row = ToRect(item.rcItem);
+    HdcFillRect(item.hDC, row, selected ? c.accent : c.panel);
+    Rect limits = cap.board.limits;
+    Rect pic = cap.board.picture;
+    int gap = DpiScale(6);
+    float scale = std::min((float)(s->grid ? row.dx - 2 * gap : DpiScale(110)) / limits.dx,
+                           (float)(row.dy - 2 * gap - (s->grid ? DpiScale(30) : 0)) / limits.dy);
+    Rect board{row.x + gap, row.y + gap, (int)roundf(limits.dx * scale), (int)roundf(limits.dy * scale)};
+    if (s->grid) board.x = row.x + (row.dx - board.dx) / 2;
+    Rect border = board;
+    border.Inflate(1, 1);
+    HdcFillRect(item.hDC, border, c.edge);
+    HdcFillRect(item.hDC, board, cap.board.BackgroundColor());
+    if (cap.thumbnail) {
+        Gdiplus::Graphics g(item.hDC);
+        g.DrawImage(cap.thumbnail, board.x + (int)roundf((pic.x - limits.x) * scale),
+                    board.y + (int)roundf((pic.y - limits.y) * scale), std::max(1, (int)roundf(pic.dx * scale)),
+                    std::max(1, (int)roundf(pic.dy * scale)));
+    }
+    if (cap.ink) DrawBoardInk(item.hDC, board, *cap.ink);
+    int indent = DpiScale(128);
+    Str source = cap.IsBlank() ? StrL("빈 페이지") : fmt("원본 %d쪽", cap.sourcePage);
+    Str bg = cap.board.background == BoardBackground::White ? StrL("화이트보드") : StrL("청칠판");
+    Rect label = s->grid ? Rect{row.x + gap, board.Bottom(), row.dx - 2 * gap, row.Bottom() - board.Bottom()}
+                         : Rect{row.x + indent, row.y, row.dx - indent, row.dy};
+    PaperText(item.hDC, s->grid ? s->smallFont : s->font, fmt("%d · %s · %s", item.itemID + 1, source, bg), label,
+              selected ? c.onAccent : c.text);
+    if (item.itemState & ODS_FOCUS) {
+        DrawFocusRect(item.hDC, &item.rcItem);
+    }
+}
+
+static void OpenCapture(ProblemSheet* s) {
+    CaptureList* list = ActiveCaptureList(s);
+    if (!list || list->selected < 0) {
+        return;
+    }
+    for (;;) {
+        BoardCapture& cap = list->items[list->selected];
+        Gdiplus::Bitmap* image = nullptr;
+        if (!cap.IsBlank()) {
+            image = NewGdiplusBitmapFromPixmap(PixmapFromData(cap.png));
+            if (!image) {
+                SheetMessage(s, L"캡처 이미지를 열지 못했습니다.");
+                return;
+            }
+        }
+        HWND owner = s->win->hwndFrame;
+        BoardState board = cap.board;
+        AutoDelete<PageInk> ink(cap.ink ? new PageInk(*cap.ink) : new PageInk());
+        int index = list->selected;
+        int number = cap.number;
+        BoardExit result = ShowCaptureBoard(owner, image, board, *ink, index, len(list->items));
+        delete image;
+        MainWindow* win = FindMainWindowByHwnd(owner);
+        if (result == BoardExit::Failed || !win || win->problemSheet != s || ActiveCaptureList(s) != list ||
+            index >= len(list->items) || list->items[index].number != number)
+            return;
+        auto& saved = list->items[index];
+        saved.board = board;
+        std::swap(saved.ink, ink.o);
+        InvalidateRect(GetDlgItem(s->workspace, s->grid ? CaptureGrid : CaptureRows), nullptr, FALSE);
+        if (result == BoardExit::Back) return;
+        int next = index + (result == BoardExit::Previous ? -1 : 1);
+        if (next < 0 || next >= len(list->items)) return;
+        list->selected = next;
+        SendDlgItemMessageW(s->workspace, s->grid ? CaptureGrid : CaptureRows, LB_SETCURSEL, next, 0);
+        EnableCaptureActions(s, list);
+    }
+}
+
+static void ChangeCapture(ProblemSheet* s, int action) {
+    CaptureList* list = ActiveCaptureList(s);
+    if (!list || list->selected < 0) {
+        return;
+    }
+    int i = list->selected;
+    if (action == CaptureDelete) {
+        FreeBoardCapture(list->items[i]);
+        VecRemoveAt(list->items, i);
+        list->selected = std::min(i, len(list->items) - 1);
+    } else {
+        int j = action == CaptureUp ? i - 1 : i + 1;
+        if (j < 0 || j >= len(list->items)) {
+            return;
+        }
+        std::swap(list->items[i], list->items[j]);
+        list->selected = j;
+    }
+    FillCaptureRows(s, list);
+    LayoutWorkspace(s);
+    SetFocus(GetDlgItem(s->workspace, len(list->items) ? (s->grid ? CaptureGrid : CaptureRows) : CaptureTabs));
+}
+
 void RefreshPaperWorkspace(MainWindow* win) {
     ProblemSheet* s = win->problemSheet;
     if (!s || !s->workspace) {
@@ -1741,6 +2165,8 @@ void RefreshPaperWorkspace(MainWindow* win) {
     SetWindowTextW(GetDlgItem(s->workspace, ReaderColors),
                    gSettings->originalDocumentColors ? L"원본 → 청칠판" : L"청칠판 → 원본");
     EnableWindow(GetDlgItem(s->workspace, ReaderColors), win->AsFixed() != nullptr);
+    EnableWindow(GetDlgItem(s->workspace, ReaderCapture), CanCaptureProblem(win));
+    EnableWindow(GetDlgItem(s->workspace, ReaderZoom), win->AsFixed() != nullptr);
     EnableWindow(GetDlgItem(s->workspace, SheetCapture), CanCaptureProblem(win) && s->pending < 0);
     EnableWindow(GetDlgItem(s->workspace, WorkspacePrevious), win->ctrl && win->ctrl->CurrentPageNo() > 1);
     EnableWindow(GetDlgItem(s->workspace, WorkspaceNext),
@@ -1816,20 +2242,73 @@ static void LayoutWorkspace(ProblemSheet* s) {
     if (s->studio && !ComboBox_GetDroppedState(box))
         ComboBox_SetCurSel(box, sourceTab ? s->sources.FindI(sourceTab->filePath) : -1);
     int controlsY = top + DpiScale(40);
+    CaptureList* list = ActiveCaptureList(s);
+    bool gallery = InCaptureList(s);
+    int count = list ? len(list->items) : 0;
+    HWND tabs = GetDlgItem(s->workspace, CaptureTabs);
+    if (count != s->displayedCount) {
+        TCITEMW item{TCIF_TEXT};
+        item.pszText = ToWStrTemp(fmt("캡처 목록 (%d)", count)).s;
+        TabCtrl_SetItem(tabs, 1, &item);
+        s->displayedCount = count;
+    }
+    TabCtrl_SetCurSel(tabs, gallery ? 1 : 0);
+    MoveWindow(tabs, left + DpiScale(14), top, sourceWidth - DpiScale(28), DpiScale(36), TRUE);
+    ShowWindow(tabs, s->studio ? SW_HIDE : SW_SHOWNA);
+    int buttonX = s->documentRect.x;
+    int buttonY = controlsY;
+    for (int id : {CaptureBlank, CaptureOpen, CaptureUp, CaptureDown, CaptureDelete, CaptureSave, CaptureProjectSave,
+                   CaptureProjectOpen, CaptureGridToggle}) {
+        int buttonWidth = id == CaptureGridToggle                                ? 100
+                          : id == CaptureProjectSave || id == CaptureProjectOpen ? 108
+                          : id == CaptureOpen                                    ? 120
+                          : id == CaptureSave || id == CaptureBlank              ? 90
+                                                                                 : 60;
+        if (buttonX != s->documentRect.x && buttonX + DpiScale(buttonWidth) > s->documentRect.Right()) {
+            buttonX = s->documentRect.x;
+            buttonY += DpiScale(40);
+        }
+        MovePaperButton(s, id, buttonX, buttonY, buttonWidth, 36);
+        ShowWindow(GetDlgItem(s->workspace, id), gallery ? SW_SHOWNA : SW_HIDE);
+        buttonX += DpiScale(buttonWidth + 4);
+    }
+    HWND rows = GetDlgItem(s->workspace, s->grid ? CaptureGrid : CaptureRows);
+    if (gallery && s->displayedList != list) {
+        FillCaptureRows(s, list);
+    }
+    ShowWindow(GetDlgItem(s->workspace, s->grid ? CaptureRows : CaptureGrid), SW_HIDE);
+    if (!gallery) {
+        s->displayedList = nullptr;
+    }
+    int rowsY = s->documentRect.y + buttonY - controlsY;
+    int listHeight = std::max(1, s->sourceRect.Bottom() - rowsY - DpiScale(12));
+    int itemHeight = DpiScale(s->grid ? 140 : 70);
+    SendMessageW(rows, LB_SETITEMHEIGHT, 0, itemHeight);
+    if (s->grid) {
+        int edge = 2 * GetSystemMetrics(SM_CYEDGE);
+        int columns = std::max(1, (s->documentRect.dx - edge) / DpiScale(210));
+        int cardWidth = std::max(1, (s->documentRect.dx - edge) / columns);
+        SendMessageW(rows, LB_SETCOLUMNWIDTH, cardWidth, 0);
+        int lines = (std::max(1, count) - 1) / columns + 1;
+        listHeight = (int)std::min<i64>(listHeight, (i64)lines * itemHeight + edge);
+    }
+    MoveWindow(rows, s->documentRect.x, rowsY, s->documentRect.dx, listHeight, TRUE);
+    ShowWindow(rows, gallery && count ? SW_SHOWNA : SW_HIDE);
+    EnableCaptureActions(s, list);
     MovePaperButton(s, SheetCapture, left + sourceWidth - DpiScale(144), controlsY, 132, 36);
     int x = s->documentRect.x;
     int y = controlsY;
-    for (int id : {ReaderThumbs, ReaderColors, WorkspacePresent}) {
+    for (int id : {ReaderThumbs, ReaderZoom, ReaderCapture, ReaderColors, WorkspacePresent}) {
         int w = id == WorkspacePresent ? 132 : 106;
         if (x > s->documentRect.x && x + DpiScale(w) > s->documentRect.Right()) {
             x = s->documentRect.x;
             y += DpiScale(40);
         }
         MovePaperButton(s, id, x, y, w, 36);
-        ShowWindow(GetDlgItem(s->workspace, id), s->studio ? SW_HIDE : SW_SHOWNA);
+        ShowWindow(GetDlgItem(s->workspace, id), s->studio || gallery ? SW_HIDE : SW_SHOWNA);
         x += DpiScale(w + 4);
     }
-    if (!s->studio) {
+    if (!s->studio && !gallery) {
         s->documentRect.y += y - controlsY;
         s->documentRect.dy = std::max(1, s->documentRect.dy - (y - controlsY));
     }
@@ -1848,11 +2327,11 @@ static void LayoutWorkspace(ProblemSheet* s) {
     MovePaperButton(s, WorkspaceFit, zoomX + DpiScale(36), zoomY, 124, 38);
     MovePaperButton(s, WorkspaceZoomIn, zoomX + DpiScale(164), zoomY, 32, 38);
     for (int id : {WorkspacePrevious, WorkspacePage, WorkspaceNext, WorkspaceZoomOut, WorkspaceFit, WorkspaceZoomIn}) {
-        ShowWindow(GetDlgItem(s->workspace, id), SW_SHOWNA);
+        ShowWindow(GetDlgItem(s->workspace, id), gallery ? SW_HIDE : SW_SHOWNA);
     }
 
     HWND thumbs = GetDlgItem(s->workspace, ReaderThumbList);
-    bool showThumbs = s->thumbs && !s->studio && s->win->AsFixed();
+    bool showThumbs = s->thumbs && !s->studio && !gallery && s->win->AsFixed();
     if (showThumbs) {
         int w = std::min(DpiScale(132), s->documentRect.dx / 3);
         MoveWindow(thumbs, s->documentRect.x, s->documentRect.y, w, s->documentRect.dy, TRUE);
@@ -1871,7 +2350,7 @@ static void LayoutWorkspace(ProblemSheet* s) {
         SetWindowPos(s->win->hwndCanvas, HWND_TOP, bounds.x, bounds.y, bounds.dx, bounds.dy, SWP_NOACTIVATE);
     }
     // No-document projects still show the sheet; keep the home page out of the source pane.
-    ShowWindow(s->win->hwndCanvas, s->win->IsDocLoaded() ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(s->win->hwndCanvas, !gallery && s->win->IsDocLoaded() ? SW_SHOWNA : SW_HIDE);
     if (s->hwnd) {
         MoveWindow(s->hwnd, s->sheetRect.x, s->sheetRect.y, s->sheetRect.dx, s->sheetRect.dy, TRUE);
         ShowWindow(s->hwnd, s->studio ? SW_SHOWNA : SW_HIDE);
@@ -1894,6 +2373,14 @@ static void PaintWorkspace(ProblemSheet* s, HDC dc) {
     HdcFillRect(dc, {0, DpiScale(72), DpiScale(kWorkspaceRail), r.dy - DpiScale(72)}, c.panel);
     PaperText(dc, s->titleFont, StrL("edutool"), {DpiScale(20), DpiScale(12), DpiScale(125), DpiScale(36)}, c.text);
     Rect source = s->sourceRect;
+    if (InCaptureList(s)) {
+        if (!len(ActiveCaptureList(s)->items)) {
+            PaperText(dc, s->font, StrL("빈 페이지를 추가하거나 발표에서 문제를 캡처하세요."), s->documentRect, c.muted,
+                      DT_CENTER);
+        }
+        return;
+    }
+
     if (s->studio) {
         int divider = source.Right() + DpiScale(kWorkspaceGap / 2);
         HdcFillRect(dc, {divider, source.y + DpiScale(76), DpiScale(1), source.dy - DpiScale(130)}, c.edge);
@@ -2068,9 +2555,10 @@ static LRESULT CALLBACK WorkspaceWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
                 WorkspaceReader,    WorkspaceStudio,   WorkspaceOpen,     WorkspaceMore, SheetProjectOpen,
                 SheetProjectSave,   SheetSave,         WorkspacePrevious, WorkspaceNext, WorkspacePage,
                 WorkspaceZoomOut,   WorkspaceZoomIn,   WorkspaceFit,      SheetCapture,  WorkspaceSearch,
-                WorkspaceContents, WorkspacePrint, WorkspacePresent,
-                SourceAdd, SourceReplace,
-                ReaderColors, ReaderThumbs, SheetSaveAs};
+                WorkspaceContents,  WorkspacePrint,    WorkspacePresent,  CaptureOpen,   CaptureUp,
+                CaptureDown,        CaptureDelete,     CaptureSave,       CaptureBlank,  CaptureProjectSave,
+                CaptureProjectOpen, CaptureGridToggle, SourceAdd,         SourceReplace, ReaderZoom,
+                ReaderCapture,      ReaderColors,      ReaderThumbs,  SheetSaveAs};
             const WCHAR* labels[] = {L"PDF 보기",
                                      L"문제지 만들기",
                                      L"열기",
@@ -2089,8 +2577,19 @@ static LRESULT CALLBACK WorkspaceWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
                                      L"목차",
                                      L"인쇄",
                                      L"전체 화면 발표",
+                                     L"칠판에서 열기",
+                                     L"위로",
+                                     L"아래로",
+                                     L"삭제",
+                                     L"PDF 저장",
+                                     L"빈 페이지",
+                                     L"목록 저장",
+                                     L"목록 불러오기",
+                                     L"격자 보기",
                                      L"원본 추가",
                                      L"원본 교체",
+                                     L"영역 확대",
+                                     L"캡처 후 이동",
                                      L"보기 색상",
                                      L"쪽 미리보기",
                                      L"다른 이름으로 저장"};
@@ -2106,6 +2605,38 @@ static LRESULT CALLBACK WorkspaceWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
                 CreateWindowExW(0, WC_COMBOBOXW, L"원본 PDF", WS_CHILD | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 0,
                                 0, 0, 0, hwnd, (HMENU)SourcePicker, GetModuleHandleW(nullptr), nullptr);
             SendMessageW(sourceBox, WM_SETFONT, (WPARAM)s->font, FALSE);
+            HINSTANCE instance = GetModuleHandleW(nullptr);
+            HWND tabs = CreateWindowExW(0, WC_TABCONTROLW, nullptr, WS_CHILD | WS_TABSTOP, 0, 0, 0, 0, hwnd,
+                                        (HMENU)CaptureTabs, instance, nullptr);
+            SendMessageW(tabs, WM_SETFONT, (WPARAM)s->font, FALSE);
+            TCITEMW tab{TCIF_TEXT};
+            tab.pszText = (WCHAR*)L"문서";
+            TabCtrl_InsertItem(tabs, 0, &tab);
+            tab.pszText = (WCHAR*)L"캡처 목록";
+            TabCtrl_InsertItem(tabs, 1, &tab);
+            HWND rows = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTBOXW, L"캡처 목록",
+                                        WS_CHILD | WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_OWNERDRAWFIXED |
+                                            LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT,
+                                        0, 0, 0, 0, hwnd, (HMENU)CaptureRows, instance, nullptr);
+            SendMessageW(rows, WM_SETFONT, (WPARAM)s->font, FALSE);
+            HWND grid = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTBOXW, L"캡처 격자",
+                                        WS_CHILD | WS_TABSTOP | WS_HSCROLL | LBS_MULTICOLUMN | LBS_NOTIFY |
+                                            LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT,
+                                        0, 0, 0, 0, hwnd, (HMENU)CaptureGrid, instance, nullptr);
+            SendMessageW(grid, WM_SETFONT, (WPARAM)s->font, FALSE);
+            return 0;
+        }
+        case WM_NOTIFY: {
+            auto* hdr = (NMHDR*)lp;
+            if (hdr->idFrom == CaptureTabs && hdr->code == TCN_SELCHANGE) {
+                WindowTab* tab = s->win->CurrentTab();
+                if (tab) {
+                    if (!tab->captureList) tab->captureList = new CaptureList();
+                    tab->captureList->visible = TabCtrl_GetCurSel(hdr->hwndFrom) == 1;
+                    if (tab->captureList->visible && IsPickingPresentationArea(s->win)) EscapePresentationTool(s->win);
+                    LayoutWorkspace(s);
+                }
+            }
             return 0;
         }
         case WM_COMMAND: {
@@ -2120,6 +2651,39 @@ static LRESULT CALLBACK WorkspaceWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
                 case SourceAdd:
                 case SourceReplace:
                     SelectSource(s, id);
+                    break;
+                case CaptureGridToggle:
+                    s->grid = !s->grid;
+                    s->displayedList = nullptr;
+                    SetWindowTextW(GetDlgItem(hwnd, id), s->grid ? L"목록 보기" : L"격자 보기");
+                    LayoutWorkspace(s);
+                    break;
+                case CaptureGrid:
+                case CaptureRows:
+                    if (HIWORD(wp) != LBN_SELCHANGE && HIWORD(wp) != LBN_DBLCLK) break;
+                    if (CaptureList* list = ActiveCaptureList(s)) {
+                        list->selected = (int)SendMessageW((HWND)lp, LB_GETCURSEL, 0, 0);
+                        EnableCaptureActions(s, list);
+                        if (HIWORD(wp) == LBN_DBLCLK) OpenCapture(s);
+                    }
+                    break;
+                case CaptureOpen:
+                    OpenCapture(s);
+                    break;
+                case CaptureProjectSave:
+                case CaptureProjectOpen:
+                    CaptureProject(s, id);
+                    break;
+                case CaptureBlank:
+                    AddBlankCapture(s);
+                    break;
+                case CaptureSave:
+                    SaveWorkspacePdf(s, PdfContents::Captures);
+                    break;
+                case CaptureUp:
+                case CaptureDown:
+                case CaptureDelete:
+                    ChangeCapture(s, id);
                     break;
                 case WorkspaceReader:
                     HideSheet(s);
@@ -2174,6 +2738,10 @@ static LRESULT CALLBACK WorkspaceWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
                 case ReaderColors:
                     cmd = CmdOriginalDocumentColors;
                     break;
+                case ReaderCapture:
+                case ReaderZoom:
+                    StartPagePick(s->win, id == ReaderCapture ? PresentationPick::Capture : PresentationPick::Zoom);
+                    break;
                 case WorkspacePresent:
                     cmd = CmdTogglePresentationMode;
                     break;
@@ -2192,6 +2760,10 @@ static LRESULT CALLBACK WorkspaceWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
         case WM_DRAWITEM:
             if (wp == ReaderThumbList) {
                 DrawPageThumb(s, *(DRAWITEMSTRUCT*)lp);
+                return TRUE;
+            }
+            if (wp == CaptureRows || wp == CaptureGrid) {
+                PaintCaptureRow(s, *(DRAWITEMSTRUCT*)lp);
                 return TRUE;
             }
             PaintPaperButton(s, (DRAWITEMSTRUCT*)lp);
@@ -2219,6 +2791,7 @@ void ShowProblemSheet(MainWindow* win) {
     }
     ProblemSheet* s = GetSheet(win);
     CloseCapture(s);
+    if (IsPickingPresentationArea(win)) EscapePresentationTool(win);
     s->studio = true;
     GetPaperWorkspace(win);
     WindowTab* source = win->CurrentTab();
@@ -2264,6 +2837,53 @@ static Gdiplus::Bitmap* RenderProblemCrop(DisplayModel* dm, int page, RectF crop
         px = converted;
     }
     return NewGdiplusBitmapFromPixmap(px);
+}
+
+void ShowProblemOnBoard(MainWindow* win, int page, Rect area) {
+    if (!CanCaptureProblem(win) || area.IsEmpty()) {
+        return;
+    }
+    DisplayModel* dm = win->AsFixed();
+    RectF crop = dm->CvtFromScreen(area, page).Intersect(dm->GetEngine()->PageMediabox(page));
+    if (crop.IsEmpty()) {
+        return;
+    }
+    // Render enough detail to fill the projector even when the source problem looks small.
+    Rect screen = HwndGetFullscreenRect(win->hwndFrame);
+    float fit = std::min((float)screen.dx / area.dx, (float)screen.dy / area.dy);
+    float maxScale = sqrtf((float)kMaxCapturePixels / area.dx / area.dy);
+    auto* image = RenderProblemCrop(dm, page, crop, dm->GetZoomReal(page) * std::min(fit, maxScale));
+    if (!image) {
+        MessageBoxW(win->hwndFrame, L"선택한 영역을 캡처하지 못했습니다.", L"EduTool", MB_OK);
+        return;
+    }
+    HWND owner = win->hwndFrame;
+    WindowTab* source = win->CurrentTab();
+    BoardCapture cap{};
+    AutoDelete<PageInk> ink(new PageInk());
+    cap.board.background = NewBoardBackground();
+    int index = source->captureList ? len(source->captureList->items) : 0;
+    BoardExit result = ShowCaptureBoard(owner, image, cap.board, *ink, index, index + 1);
+    if (result != BoardExit::Failed && FindMainWindowByHwnd(owner) == win && win->CurrentTab() == source) {
+        // Keep a lossless crop and a small preview while the document is open.
+        Pixmap* px = PixmapFromGdiplus(image);
+        cap.png = EncodePngFromPixmap(px);
+        FreePixmap(px);
+        if (len(cap.png)) {
+            cap.thumbnail = CaptureThumb(image);
+            cap.sourcePage = page;
+            std::swap(cap.ink, ink.o);
+            auto* sheet = GetSheet(win);
+            AppendCapture(sheet, cap);
+            if (result == BoardExit::Previous && source->captureList->selected > 0) {
+                source->captureList->selected--;
+                OpenCapture(sheet);
+            }
+        } else {
+            MessageBoxW(owner, L"캡처 이미지를 목록에 보관하지 못했습니다.", L"EduTool", MB_OK);
+        }
+    }
+    delete image;
 }
 
 static void CaptureClip(ProblemSheet* s, Rect selection) {
@@ -2479,6 +3099,11 @@ bool ProblemSheetTranslate(MSG& msg) {
         }
         if (s->workspaceActive && GetParent(msg.hwnd) == s->workspace && msg.hwnd != s->hwnd) {
             if (msg.wParam == VK_F5) return false;
+            if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN &&
+                msg.hwnd == GetDlgItem(s->workspace, s->grid ? CaptureGrid : CaptureRows)) {
+                OpenCapture(s);
+                return true;
+            }
             return IsDialogMessageW(s->workspace, &msg) != 0;
         }
         if (!s->hwnd || !IsWindowVisible(s->hwnd) || (msg.hwnd != s->hwnd && !IsChild(s->hwnd, msg.hwnd))) {

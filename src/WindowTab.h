@@ -6,6 +6,7 @@ struct WatchedFile;
 struct MainWindow;
 struct LoadArgs;
 struct ReadAloudHighlightMap;
+struct CaptureList;
 
 struct AutoScroll {
     bool on = false;
@@ -45,6 +46,7 @@ struct WindowTab {
         Favorites, // full-window favorites list (CmdFavoriteShowInTab)
     };
     MainWindow* win = nullptr;
+    CaptureList* captureList = nullptr;
     DocController* ctrl = nullptr;
     u64 loadStartedAt = 0;
     // network-drive copy progress while loading (-1 = not in copy phase)

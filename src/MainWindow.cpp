@@ -440,6 +440,7 @@ void MainWindow::RedrawAllIncludingNonClient() const {
 void MainWindow::ChangePresentationMode(PresentationMode mode) {
     presentation = mode;
     if (PM_BLACK_SCREEN == mode || PM_WHITE_SCREEN == mode) {
+        HidePresentationBar(this);
         DeleteToolTip();
     }
     RedrawAll();

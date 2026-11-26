@@ -2022,6 +2022,7 @@ void ControllerCallbackHandler::PageNoChanged(DocController* ctrl, int pageNo) {
     bool pageChanged = pageNo != win->currPageNo;
 
     if (pageChanged && kInvalidPageNo != pageNo) {
+        RefreshPresentationBar(win);
         // HwndSetText is a no-op when the text is unchanged
         if (ShowChapterUi(win->ctrl)) {
             Location cur = win->ctrl->CurrentLocation();
@@ -2556,6 +2557,7 @@ static void ReplaceDocumentInCurrentTab(LoadArgs* args, DocController* ctrl, Fil
     AbortFinding(args->win, true);
 
     DocController* prevCtrl = win->ctrl;
+    ClosePresentationTools(win);
     tab->ctrl = ctrl;
     win->ctrl = tab->ctrl;
 
@@ -3643,6 +3645,7 @@ void DeleteMainWindow(MainWindow* win) {
     }
 
     DestroyProblemSheet(win);
+    ClosePresentationTools(win);
     DeletePropertiesWindow(win->hwndFrame);
     DestroyToolbar(win);
     RevokeCanvasDropTarget(win->hwndCanvas);
@@ -5355,6 +5358,7 @@ void PostAppExit() {
 // into the tab right afterwards and ReplaceDocumentInCurrentTab would revert
 // the UI disabling afterwards anyway)
 static void CloseDocumentInCurrentTab(MainWindow* win, bool keepUIEnabled, bool deleteModel) {
+    ClosePresentationTools(win);
     // tear down any in-place form-field edit before the model/engine goes away,
     // so the overlay's widget pointer can't dangle (cancel: don't write/re-render
     // a document that's being closed or reloaded)
@@ -8914,28 +8918,11 @@ static void ZoomToSelection(MainWindow* win) {
         return;
     }
 
-    float fx = (float)viewPort.dx / (float)selScreen.dx;
-    float fy = (float)viewPort.dy / (float)selScreen.dy;
-    float newZoom = dm->GetZoomVirtual(true) * std::min(fx, fy);
-    newZoom = limitValue(newZoom, kZoomMin, kZoomMax);
-
     // remember the zoom too, so Back undoes the whole "zoom to selection"
     dm->AddNavPoint(true);
-    SmartZoom(win, newZoom, nullptr, false);
-
-    // put the middle of the selection in the middle of the window
-    Rect rc = dm->CvtToScreen(pageNo, selPage);
-    viewPort = dm->GetViewPort();
-    // the selection can already be centered on either axis, in which case
-    // there's nothing to scroll (ScrollYBy asserts on a 0 delta)
-    int dx = rc.x + (rc.dx / 2) - (viewPort.dx / 2);
-    int dy = rc.y + (rc.dy / 2) - (viewPort.dy / 2);
-    if (0 != dx) {
-        dm->ScrollXBy(dx);
-    }
-    if (0 != dy) {
-        dm->ScrollYBy(dy, false);
-    }
+    dm->ZoomToArea(pageNo, selPage, selScreen);
+    UpdateToolbarState(win);
+    ShowZoomNotification(win, dm->GetZoomVirtual());
 }
 
 /* Zoom document in window 'hwnd' to zoom level 'zoom'.
@@ -9069,7 +9056,7 @@ void EnterFullScreen(MainWindow* win, bool presentation) {
 
     // Set state flags; RelayoutFrame (triggered by SetWindowPos/WM_SIZE)
     // will handle the actual showing/hiding of toolbar and tabs.
-    // Fullscreen.Toolbar mode (show / hide / overlay); presentation never has a toolbar.
+    // Presentation uses its own bottom toolbar.
     bool showMenubarInFS = !presentation && gSettings->fullscreen.showMenubar;
     win->isToolbarVisible = !presentation && ShouldShowToolbar(win);
     win->isToolbarOverlay = !presentation && ShouldOverlayToolbar(win);
@@ -9187,6 +9174,7 @@ void ExitFullScreen(MainWindow* win) {
 
     bool wasPresentation = PM_DISABLED != win->presentation;
     if (wasPresentation) {
+        ClosePresentationTools(win);
         win->presentation = PM_DISABLED;
         if (win->IsDocLoaded()) {
             win->ctrl->SetInPresentation(false);
@@ -9464,7 +9452,9 @@ static bool FrameOnKeydown(MainWindow* win, WPARAM key, LPARAM lp) {
     }
 
     if (VK_ESCAPE == key) {
-        CancelDrag(win);
+        if (!IsPickingPresentationArea(win)) {
+            CancelDrag(win);
+        }
         // and leave a selected annotation's edit mode (issue #5933)
         WindowTab* tabEsc = win->CurrentTab();
         if (tabEsc && tabEsc->selectedAnnotation) {
@@ -9544,6 +9534,9 @@ static WCHAR SingleCharLowerW(WCHAR c) {
 }
 
 static void OnFrameKeyEsc(MainWindow* win) {
+    if (EscapePresentationTool(win)) {
+        return;
+    }
     if (win->isQuickLook) {
         CloseWindow(win, true, false);
         return;
@@ -13197,6 +13190,7 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             UpdateDocumentColors();
             ScheduleSaveSettings();
             for (MainWindow* w : gWindows) {
+                RefreshPresentationBar(w);
                 RefreshPaperWorkspace(w);
                 ReCreateToolbar(w);
                 ScheduleUiUpdate(w, kUiForceRelayout | kUiToolbarDirty);

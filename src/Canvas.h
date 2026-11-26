@@ -7,6 +7,18 @@ LRESULT CALLBACK WndProcCanvas(HWND, UINT, WPARAM, LPARAM);
 LRESULT WndProcCanvasAbout(MainWindow*, HWND, UINT, WPARAM, LPARAM);
 bool IsDragDistance(int x1, int x2, int y1, int y2);
 void CancelDrag(MainWindow*);
+enum class PresentationPick {
+    None,
+    Zoom,
+    Capture
+};
+
+void StartPagePick(MainWindow*, PresentationPick);
+bool EscapePresentationTool(MainWindow*);
+bool IsPickingPresentationArea(MainWindow*);
+void RefreshPresentationBar(MainWindow*);
+void HidePresentationBar(MainWindow*);
+void ClosePresentationTools(MainWindow*);
 void StartAutoScrollAtCursor(MainWindow*);
 bool ShowImageOutlines();
 void ToggleShowImageOutlines();

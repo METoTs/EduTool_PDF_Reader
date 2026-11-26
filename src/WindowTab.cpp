@@ -24,6 +24,7 @@
 #include "ReadingBar.h"
 #include "Translations.h"
 #include "AnnotEditToolbar.h"
+#include "ProblemSheet.h"
 #include "WindowTab.h"
 
 WindowTab::WindowTab(MainWindow* win) {
@@ -37,6 +38,7 @@ void WindowTab::SetFilePath(Str path) {
         file::Delete(filePath);
     }
     if (changed) {
+        ClearCaptureList(captureList);
         str::FreePtr(&pendingFindText);
     }
     str::ReplaceWithCopy(&filePath, path);
@@ -96,6 +98,7 @@ WindowTab::~WindowTab() {
         hwndPDFOutline = nullptr;
     }
     CloseAnnotationUiForTab(this);
+    ClearCaptureList(captureList);
     FileWatcherUnsubscribe(watcher);
     delete selectionOnPage;
     // technically we only need to clear ctrl == gMostRecentlyOpenedDoc

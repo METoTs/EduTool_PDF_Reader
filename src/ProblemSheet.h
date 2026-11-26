@@ -2,8 +2,12 @@
    License: GPLv3 */
 
 struct MainWindow;
+struct CaptureList;
+
+void ClearCaptureList(CaptureList*&);
 
 bool CanCaptureProblem(MainWindow*);
+void ShowProblemOnBoard(MainWindow*, int page, Rect area);
 void StartProblemCapture(MainWindow*);
 void ShowProblemSheet(MainWindow*);
 void DestroyProblemSheet(MainWindow*);
