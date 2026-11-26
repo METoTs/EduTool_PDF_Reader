@@ -296,6 +296,11 @@ EXPORTS
 
 	pdf_drop_graft_map
 
+	fz_new_pixmap_from_page
+	fz_new_buffer_from_pixmap_as_png
+	pdf_bake_document
+	pdf_dict_put_int
+	pdf_graft_mapped_page
 	pdf_graft_mapped_object
 
 	pdf_add_object

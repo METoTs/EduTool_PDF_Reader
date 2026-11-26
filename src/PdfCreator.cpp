@@ -590,3 +590,104 @@ bool PdfCreator::SaveImageCollectionAsPdf(Str pdfFileName, EngineBase* engine,
     delete c;
     return ok;
 }
+
+PdfComposer::~PdfComposer() {
+    for (auto* source : sources) pdf_drop_document(pdf.ctx, source);
+}
+
+int PdfComposer::Open(Str path) {
+    fz_context* ctx = pdf.ctx;
+    if (!ctx) return 0;
+    fz_stream* stream = nullptr;
+    pdf_document* source = nullptr;
+    fz_var(stream);
+    fz_var(source);
+    int count = 0;
+    fz_try(ctx) {
+        stream = fz_open_file_w(ctx, ToWStrTemp(path).s);
+        source = pdf_open_document_with_stream(ctx, stream);
+        if (!pdf_needs_password(ctx, source) && pdf_has_permission(ctx, source, FZ_PERMISSION_ASSEMBLE)) {
+            // Keep annotations and form appearances when copying independent pages.
+            pdf_bake_document(ctx, source, 1, 1);
+            count = pdf_count_pages(ctx, source);
+        }
+    }
+    fz_always(ctx) {
+        fz_drop_stream(ctx, stream);
+    }
+    fz_catch(ctx) {
+        fz_report_error(ctx);
+        count = 0;
+    }
+    if (count > 0)
+        VecAppend(sources, source);
+    else
+        pdf_drop_document(ctx, source);
+    return count;
+}
+
+Gdiplus::Bitmap* PdfComposer::Preview(SourcePage entry, int edge) {
+    fz_context* ctx = pdf.ctx;
+    fz_page* page = nullptr;
+    fz_pixmap* pix = nullptr;
+    fz_buffer* png = nullptr;
+    Gdiplus::Bitmap* result = nullptr;
+    fz_var(page);
+    fz_var(pix);
+    fz_var(png);
+    fz_try(ctx) {
+        page = (fz_page*)pdf_load_page(ctx, sources[entry.source], entry.page - 1);
+        auto box = fz_bound_page(ctx, page);
+        float scale = edge / std::max(1.f, std::max(box.x1 - box.x0, box.y1 - box.y0));
+        auto transform = fz_pre_rotate(fz_scale(scale, scale), (float)entry.rotation);
+        pix = fz_new_pixmap_from_page(ctx, page, transform, fz_device_rgb(ctx), 0);
+        png = fz_new_buffer_from_pixmap_as_png(ctx, pix, fz_default_color_params);
+        unsigned char* data;
+        size_t size = fz_buffer_storage(ctx, png, &data);
+        result = NewGdiplusBitmapFromPixmap(PixmapFromData(Str((char*)data, (int)size)));
+    }
+    fz_always(ctx) {
+        fz_drop_buffer(ctx, png);
+        fz_drop_pixmap(ctx, pix);
+        fz_drop_page(ctx, page);
+    }
+    fz_catch(ctx) {
+        fz_report_error(ctx);
+        return nullptr;
+    }
+    return result;
+}
+
+bool PdfComposer::Write(Str dest, const Vec<SourcePage>& pages) {
+    fz_context* ctx = pdf.ctx;
+    if (!ctx || !len(pages)) return false;
+    pdf_document* output = nullptr;
+    fz_var(output);
+    Vec<pdf_graft_map*> maps;
+    for (int i = 0; i < len(sources); i++) VecAppend(maps, nullptr);
+    fz_try(ctx) {
+        output = pdf_create_document(ctx);
+        for (int i = 0; i < len(pages); i++) {
+            const auto& p = pages[i];
+            auto*& map = maps[p.source];
+            if (!map) map = pdf_new_graft_map(ctx, output);
+            pdf_graft_mapped_page(ctx, map, -1, sources[p.source], p.page - 1);
+            if (!p.rotation) continue;
+            auto* obj = pdf_lookup_page_obj(ctx, output, i);
+            int rot = pdf_to_int(ctx, pdf_dict_get_inheritable(ctx, obj, PDF_NAME(Rotate)));
+            pdf_dict_put_int(ctx, obj, PDF_NAME(Rotate), ((rot % 360) + p.rotation) % 360);
+        }
+        auto opts = pdf_default_write_options2;
+        opts.do_compress = 1;
+        pdf_save_document(ctx, output, CStrTemp(dest), &opts);
+    }
+    fz_always(ctx) {
+        for (auto* map : maps) pdf_drop_graft_map(ctx, map);
+        pdf_drop_document(ctx, output);
+    }
+    fz_catch(ctx) {
+        fz_report_error(ctx);
+        return false;
+    }
+    return true;
+}

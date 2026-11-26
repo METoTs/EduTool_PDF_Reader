@@ -46,3 +46,20 @@ class PdfCreator {
     static bool SaveImageCollectionAsPdf(Str pdfFileName, EngineBase* engine,
                                          ImageDataFallbackFn fallbackToEmbeddable = nullptr);
 };
+
+struct SourcePage {
+    int source;
+    int page;
+    int rotation;
+};
+
+class PdfComposer : NonCopyable {
+    PdfCreator pdf;
+    Vec<pdf_document*> sources;
+
+  public:
+    ~PdfComposer();
+    int Open(Str path);
+    Gdiplus::Bitmap* Preview(SourcePage page, int edge);
+    bool Write(Str dest, const Vec<SourcePage>& pages);
+};

@@ -576,6 +576,7 @@ async function checkSheetEditing(sheet: number, pid: number, dir: string) {
     "save updates current project",
     () => readFileSync(final).readUInt32LE(24) > 7 && !getWindowText(sheet).endsWith("*"),
   );
+  await checkComposition(wp, pid, dir);
   await checkSheetSubset(wp, pid, dir);
   await editWords("굵기 저장 확인", 1);
   await click(sheet, "굵게");
@@ -612,6 +613,38 @@ async function checkSheetSubset(workspace: number, pid: number, dir: string) {
   const inspect = Bun.spawnSync([EXE, "show", selected, "pages"]).stdout.toString();
   if (inspect.match(/page \d+ = /g)?.length !== 1 || existsSync(join(dest, "문제지_002.pdf")))
     throw new Error("Separate export ignored the selected A4 range");
+}
+
+async function checkComposition(workspace: number, pid: number, dir: string) {
+  postMessage(button(workspace, "페이지 구성"), BM_CLICK, 0, 0);
+  const dlg = await until("page composer", () => dialogFor(pid, "PDF 페이지 구성"));
+  const list = findChildWindow(dlg, "ListBox");
+  const count = Number(sendMessage(list, 0x018b /* LB_GETCOUNT */, 0, 0));
+  if (count < 4) throw new Error("Composition is missing its source PDFs");
+  const select = (i: number) => {
+    sendMessage(list, 0x0185 /* LB_SETSEL */, 0, -1);
+    sendMessage(list, 0x0185, 1, i);
+    sendMessage(dlg, WM_COMMAND, (1 << 16) | getWindowLong(list, GWL_ID), list);
+  };
+  select(0);
+  await click(dlg, "90° 회전");
+  await click(dlg, "복제");
+  if (Number(sendMessage(list, 0x018b, 0, 0)) !== count + 1) throw new Error("Composition duplicate failed");
+  await click(dlg, "뒤로");
+  await click(dlg, "앞으로");
+  await click(dlg, "제거");
+  if (Number(sendMessage(list, 0x018b, 0, 0)) !== count) throw new Error("Composition removal failed");
+  select(0);
+  sendMessage(list, 0x0185, 1, count - 1);
+  sendMessage(dlg, WM_COMMAND, (1 << 16) | getWindowLong(list, GWL_ID), list);
+  postMessage(button(dlg, "선택 PDF 저장"), BM_CLICK, 0, 0);
+  const dest = join(dir, "페이지 구성.pdf");
+  await fillPathDialog(pid, "구성한 PDF 저장", dest, "save");
+  await until("composed PDF saved", () => existsSync(dest) && !isWindowVisible(dlg));
+  const inspect = (part: string) => Bun.spawnSync([EXE, "show", dest, part]).stdout.toString();
+  if (inspect("pages").match(/page \d+ = /g)?.length !== 2 || inspect("pages/1/Rotate").trim() !== "90")
+    throw new Error("Composition lost its selected pages or rotation");
+  if (!inspect("pages/1/Contents").includes("Problem 1")) throw new Error("Composition lost source text");
 }
 
 export async function testit(): Promise<void> {

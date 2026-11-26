@@ -113,6 +113,7 @@ enum SheetButton {
     ReaderZoom,
     ReaderCapture,
     ReaderColors,
+    WorkspaceCompose,
     SheetDuplicate,
     SheetStyle,
     ReaderThumbs,
@@ -2298,7 +2299,7 @@ static void LayoutWorkspace(ProblemSheet* s) {
     MovePaperButton(s, SheetCapture, left + sourceWidth - DpiScale(144), controlsY, 132, 36);
     int x = s->documentRect.x;
     int y = controlsY;
-    for (int id : {ReaderThumbs, ReaderZoom, ReaderCapture, ReaderColors, WorkspacePresent}) {
+    for (int id : {ReaderThumbs, ReaderZoom, ReaderCapture, ReaderColors, WorkspaceCompose, WorkspacePresent}) {
         int w = id == WorkspacePresent ? 132 : 106;
         if (x > s->documentRect.x && x + DpiScale(w) > s->documentRect.Right()) {
             x = s->documentRect.x;
@@ -2307,6 +2308,10 @@ static void LayoutWorkspace(ProblemSheet* s) {
         MovePaperButton(s, id, x, y, w, 36);
         ShowWindow(GetDlgItem(s->workspace, id), s->studio || gallery ? SW_HIDE : SW_SHOWNA);
         x += DpiScale(w + 4);
+    }
+    if (s->studio) {
+        MovePaperButton(s, WorkspaceCompose, left + DpiScale(8), controlsY, 96, 36);
+        ShowWindow(GetDlgItem(s->workspace, WorkspaceCompose), SW_SHOWNA);
     }
     if (!s->studio && !gallery) {
         s->documentRect.y += y - controlsY;
@@ -2558,7 +2563,7 @@ static LRESULT CALLBACK WorkspaceWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
                 WorkspaceContents,  WorkspacePrint,    WorkspacePresent,  CaptureOpen,   CaptureUp,
                 CaptureDown,        CaptureDelete,     CaptureSave,       CaptureBlank,  CaptureProjectSave,
                 CaptureProjectOpen, CaptureGridToggle, SourceAdd,         SourceReplace, ReaderZoom,
-                ReaderCapture,      ReaderColors,      ReaderThumbs,  SheetSaveAs};
+                ReaderCapture,      ReaderColors,      WorkspaceCompose,  ReaderThumbs,  SheetSaveAs};
             const WCHAR* labels[] = {L"PDF 보기",
                                      L"문제지 만들기",
                                      L"열기",
@@ -2591,6 +2596,7 @@ static LRESULT CALLBACK WorkspaceWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
                                      L"영역 확대",
                                      L"캡처 후 이동",
                                      L"보기 색상",
+                                     L"페이지 구성",
                                      L"쪽 미리보기",
                                      L"다른 이름으로 저장"};
             for (int i = 0; i < dimofi(ids); i++) {
@@ -2735,6 +2741,15 @@ static LRESULT CALLBACK WorkspaceWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
                         SetFocus(s->win->hwndCanvas);
                     }
                     break;
+                case WorkspaceCompose: {
+                    StrVec paths;
+                    if (s->studio && len(s->sources)) {
+                        for (Str source : s->sources) paths.Append(source);
+                    } else if (auto* tab = s->win->CurrentTab(); tab && s->win->AsFixed())
+                        paths.Append(tab->filePath);
+                    ShowPageComposer(s->win, paths);
+                    break;
+                }
                 case ReaderColors:
                     cmd = CmdOriginalDocumentColors;
                     break;

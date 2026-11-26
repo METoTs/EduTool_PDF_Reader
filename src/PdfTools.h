@@ -3,6 +3,7 @@
 
 struct MainWindow;
 
+void ShowPageComposer(MainWindow* win, const StrVec& paths);
 bool ParsePdfPageSelection(Str spec, int pageCount, Vec<int>& pages);
 void ShowPdfBakeDialog(MainWindow* win);
 void ShowPdfExtractTextDialog(MainWindow* win);

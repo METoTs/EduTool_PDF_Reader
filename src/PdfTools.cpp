@@ -39,6 +39,7 @@
 
 #include "DarkMode.h"
 #include "Commands.h"
+#include "resource.h"
 #include "PdfTools.h"
 
 extern "C" int pdfbake_main(int argc, char** argv);
@@ -2362,4 +2363,194 @@ void ShowSaveSelectionAsImageDialog(MainWindow* win) {
     if (!dlg->Create(win, tab)) {
         delete dlg;
     }
+}
+
+struct ComposeRow {
+    SourcePage entry;
+    bool selected;
+};
+
+struct ComposeDialog {
+    PdfComposer pdf;
+    StrVec paths;
+    Vec<ComposeRow> rows;
+    Gdiplus::Bitmap* preview = nullptr;
+    ~ComposeDialog() { delete preview; }
+};
+
+static bool AddComposeSource(ComposeDialog& dlg, Str path) {
+    int n = dlg.pdf.Open(path);
+    if (!n) return false;
+    int source = len(dlg.paths);
+    dlg.paths.Append(path);
+    for (int i = 1; i <= n; i++) VecAppend(dlg.rows, {{source, i, 0}, false});
+    return true;
+}
+
+static void UpdateComposePreview(HWND hwnd, ComposeDialog& dlg) {
+    HWND list = GetDlgItem(hwnd, IDC_COMPOSE_ROWS);
+    int count = ListBox_GetSelCount(list);
+    for (int id : {IDC_COMPOSE_UP, IDC_COMPOSE_DOWN, IDC_COMPOSE_ROTATE, IDC_COMPOSE_DUPLICATE, IDC_COMPOSE_REMOVE,
+                   IDC_COMPOSE_SELECTED})
+        EnableWindow(GetDlgItem(hwnd, id), count > 0);
+    EnableWindow(GetDlgItem(hwnd, IDOK), len(dlg.rows) > 0);
+    int index = ListBox_GetCaretIndex(list);
+    auto pane = GetDlgItem(hwnd, IDC_COMPOSE_PREVIEW);
+    auto r = HwndClientRect(pane);
+    delete dlg.preview;
+    dlg.preview =
+        index >= 0 && index < len(dlg.rows) ? dlg.pdf.Preview(dlg.rows[index].entry, std::max(r.dx, r.dy)) : nullptr;
+    InvalidateRect(pane, nullptr, FALSE);
+}
+
+static void FillComposeRows(HWND hwnd, ComposeDialog& dlg, int focus) {
+    HWND list = GetDlgItem(hwnd, IDC_COMPOSE_ROWS);
+    SendMessageW(list, WM_SETREDRAW, FALSE, 0);
+    ListBox_ResetContent(list);
+    for (int i = 0; i < len(dlg.rows); i++) {
+        auto& row = dlg.rows[i];
+        auto& p = row.entry;
+        Str label =
+            fmt("%d.  %s   ·   %d쪽   ·   %d°", i + 1, path::GetBaseNameTemp(dlg.paths[p.source]), p.page, p.rotation);
+        ListBox_AddString(list, ToWStrTemp(label).s);
+        if (row.selected) ListBox_SetSel(list, TRUE, i);
+    }
+    if (len(dlg.rows)) ListBox_SetCaretIndex(list, std::clamp(focus, 0, len(dlg.rows) - 1));
+    SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(list, nullptr, TRUE);
+    UpdateComposePreview(hwnd, dlg);
+}
+
+static void ChangeComposeRows(ComposeDialog& dlg, int id) {
+    auto& rows = dlg.rows;
+    if (id == IDC_COMPOSE_UP || id == IDC_COMPOSE_DOWN) {
+        int step = id == IDC_COMPOSE_UP ? -1 : 1;
+        for (int n = 1; n < len(rows); n++) {
+            int i = step < 0 ? n : len(rows) - n - 1;
+            if (rows[i].selected && !rows[i + step].selected) std::swap(rows[i], rows[i + step]);
+        }
+        return;
+    }
+    for (int i = len(rows) - 1; i >= 0; i--) {
+        if (!rows[i].selected) continue;
+        if (id == IDC_COMPOSE_ROTATE) rows[i].entry.rotation = (rows[i].entry.rotation + 90) % 360;
+        if (id == IDC_COMPOSE_REMOVE) VecRemoveAt(rows, i);
+        if (id == IDC_COMPOSE_DUPLICATE) {
+            ComposeRow copy = rows[i];
+            rows[i].selected = false;
+            VecInsertAt(rows, i + 1, copy);
+        }
+    }
+}
+
+static void ComposeFile(HWND hwnd, ComposeDialog& dlg, int action) {
+    WCHAR name[MAX_PATH]{};
+    OPENFILENAMEW ofn{sizeof(ofn)};
+    ofn.hwndOwner = hwnd;
+    ofn.lpstrFile = name;
+    ofn.nMaxFile = dimofi(name);
+    ofn.lpstrFilter = L"PDF (*.pdf)\0*.pdf\0\0";
+    ofn.lpstrDefExt = L"pdf";
+    ofn.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (action == IDC_COMPOSE_ADD) {
+        ofn.lpstrTitle = L"PDF 추가";
+        ofn.Flags |= OFN_FILEMUSTEXIST;
+        if (!GetOpenFileNameW(&ofn)) return;
+        int start = len(dlg.rows);
+        if (!AddComposeSource(dlg, ToUtf8Temp(name))) {
+            MessageBoxW(hwnd, L"원본 PDF를 열 수 없습니다. 암호 또는 페이지 구성 권한을 확인하세요.",
+                        L"PDF 페이지 구성", MB_OK);
+            return;
+        }
+        FillComposeRows(hwnd, dlg, start);
+        return;
+    }
+    ofn.Flags |= OFN_OVERWRITEPROMPT;
+    ofn.lpstrTitle = L"구성한 PDF 저장";
+    if (!GetSaveFileNameW(&ofn)) return;
+    Str dest = ToUtf8Temp(name);
+    bool protectedFile = false;
+    for (Str path : dlg.paths) protectedFile |= path::IsSame(path, dest);
+    for (MainWindow* win : gWindows)
+        for (auto* tab : win->Tabs())
+            if (len(tab->filePath)) protectedFile |= path::IsSame(tab->filePath, dest);
+    if (protectedFile) {
+        MessageBoxW(hwnd, L"원본과 다른 이름으로 저장하세요.", L"PDF 페이지 구성", MB_OK);
+        return;
+    }
+    Vec<SourcePage> pages;
+    for (auto& row : dlg.rows)
+        if (action == IDOK || row.selected) VecAppend(pages, row.entry);
+    WCHAR temp[MAX_PATH]{};
+    if (GetTempFileNameW(ToWStrTemp(path::GetDirTemp(dest)).s, L"edu", 0, temp)) {
+        Str staged = ToUtf8Temp(temp);
+        if (dlg.pdf.Write(staged, pages) && file::RenameReplace(dest, staged)) {
+            EndDialog(hwnd, IDOK);
+            return;
+        }
+        file::Delete(staged);
+    }
+    MessageBoxW(hwnd, L"구성한 PDF를 저장하지 못했습니다.", L"PDF 페이지 구성", MB_OK);
+}
+
+static INT_PTR CALLBACK ComposeProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_INITDIALOG) {
+        SetWindowLongPtrW(hwnd, DWLP_USER, lp);
+        FillComposeRows(hwnd, *(ComposeDialog*)lp, 0);
+        HwndCenterDialog(hwnd, GetWindow(hwnd, GW_OWNER));
+        return TRUE;
+    }
+    auto* dlg = (ComposeDialog*)GetWindowLongPtrW(hwnd, DWLP_USER);
+    if (!dlg) return FALSE;
+    if (msg == WM_DRAWITEM && wp == IDC_COMPOSE_PREVIEW) {
+        auto* item = (DRAWITEMSTRUCT*)lp;
+        FillRect(item->hDC, &item->rcItem, GetSysColorBrush(COLOR_APPWORKSPACE));
+        if (auto* bmp = dlg->preview) {
+            Rect r = ToRect(item->rcItem);
+            float scale = std::min((float)r.dx / bmp->GetWidth(), (float)r.dy / bmp->GetHeight());
+            int w = (int)(scale * bmp->GetWidth()), h = (int)(scale * bmp->GetHeight());
+            Gdiplus::Graphics g(item->hDC);
+            g.DrawImage(bmp, (r.dx - w) / 2, (r.dy - h) / 2, w, h);
+        }
+        return TRUE;
+    }
+    if (msg != WM_COMMAND) return FALSE;
+    int id = LOWORD(wp);
+    if (id == IDCANCEL) {
+        EndDialog(hwnd, IDCANCEL);
+        return TRUE;
+    }
+    HWND list = GetDlgItem(hwnd, IDC_COMPOSE_ROWS);
+    if (id == IDC_COMPOSE_ALL || id == IDC_COMPOSE_NONE) ListBox_SetSel(list, id == IDC_COMPOSE_ALL, -1);
+    for (int i = 0; i < len(dlg->rows); i++) dlg->rows[i].selected = ListBox_GetSel(list, i) > 0;
+    if (id == IDC_COMPOSE_ROWS || id == IDC_COMPOSE_ALL || id == IDC_COMPOSE_NONE) {
+        UpdateComposePreview(hwnd, *dlg);
+    } else if (id == IDOK || id == IDC_COMPOSE_SELECTED || id == IDC_COMPOSE_ADD) {
+        ComposeFile(hwnd, *dlg, id);
+    } else if (id >= IDC_COMPOSE_UP && id <= IDC_COMPOSE_REMOVE) {
+        int focus = ListBox_GetCaretIndex(list);
+        ChangeComposeRows(*dlg, id);
+        for (int i = 0; i < len(dlg->rows); i++)
+            if (dlg->rows[i].selected) {
+                focus = i;
+                break;
+            }
+        FillComposeRows(hwnd, *dlg, focus);
+    }
+    return TRUE;
+}
+
+void ShowPageComposer(MainWindow* win, const StrVec& paths) {
+    if (!CanAccessDisk() || !HasPermission(Perm::CopySelection)) return;
+    ComposeDialog dlg;
+    for (Str path : paths) {
+        if (!AddComposeSource(dlg, path)) {
+            MessageBoxW(
+                win->hwndFrame,
+                ToWStrTemp(fmt("원본을 열지 못했습니다. 파일 위치와 페이지 구성 권한을 확인하세요.\n%s", path)).s,
+                L"PDF 페이지 구성", MB_OK);
+            return;
+        }
+    }
+    DialogBoxParamW(nullptr, MAKEINTRESOURCEW(IDD_COMPOSE), win->hwndFrame, ComposeProc, (LPARAM)&dlg);
 }
