@@ -54,12 +54,7 @@
 // value associated with menu item for owner-drawn purposes
 struct MenuOwnerDrawInfo {
     Str text;
-    // copy of MENUITEMINFO fields
     uint fType = 0;
-    uint fState = 0;
-    HBITMAP hbmpChecked = nullptr;
-    HBITMAP hbmpUnchecked = nullptr;
-    HBITMAP hbmpItem = nullptr;
 };
 
 constexpr UINT kMenuSeparatorID = (UINT)-13;
@@ -2622,11 +2617,32 @@ bool CommandUsesContextMenuPoint(int cmdId) {
 // so that we can do free everything at exit
 static Vec<MenuOwnerDrawInfo*> g_menuDrawInfos;
 
+struct MenuBrush {
+    Color color;
+    HBRUSH brush;
+};
+static Vec<MenuBrush> gMenuBrushes;
+
+static HBRUSH GetMenuBrush(Color color) {
+    for (const MenuBrush& item : gMenuBrushes) {
+        if (item.color == color) {
+            return item.brush;
+        }
+    }
+    HBRUSH brush = CreateSolidBrush(color);
+    VecAppend(gMenuBrushes, MenuBrush{color, brush});
+    return brush;
+}
+
 void FreeAllMenuDrawInfos() {
     while (len(g_menuDrawInfos) != 0) {
         // Note: could be faster
         FreeMenuOwnerDrawInfo(g_menuDrawInfos[0]);
     }
+    for (const MenuBrush& item : gMenuBrushes) {
+        DeleteObject(item.brush);
+    }
+    VecReset(gMenuBrushes);
 }
 
 void FreeMenuOwnerDrawInfo(MenuOwnerDrawInfo* modi) {
@@ -2714,7 +2730,7 @@ void FreeMenuOwnerDrawInfoData(HMENU hmenu) {
         BOOL ok = GetMenuItemInfoW(hmenu, (uint)i, TRUE /* by position */, &mii);
         ReportIf(!ok);
         auto* modi = (MenuOwnerDrawInfo*)mii.dwItemData;
-        if (modi != nullptr) {
+        if (VecFind(g_menuDrawInfos, modi) >= 0) {
             FreeMenuOwnerDrawInfo(modi);
             mii.dwItemData = 0;
             mii.fType &= ~MFT_OWNERDRAW;
@@ -2725,84 +2741,84 @@ void FreeMenuOwnerDrawInfoData(HMENU hmenu) {
         }
     };
 }
-#if 1
-void MarkMenuOwnerDraw(HMENU /*hmenu*/, bool /*isMenuBar*/) {
-    // our painting isn't good enough so disable for now
-    // rely on darkmodelib for menu theming, which only does light / dark theme from os
-}
-#else
 void MarkMenuOwnerDraw(HMENU hmenu, bool isMenuBar) {
-    // darkmodelib handles the menu bar via setWindowMenuBarSubclass
-    // but doesn't handle popup/context menus, so we owner-draw those
-    if (isMenuBar && DarkModeIsActive()) {
+    if (isMenuBar) {
         return;
     }
-    if (!ThemeColorizeControls()) {
+    bool highContrast = ThemeUsesHighContrastColors();
+    MENUINFO info{};
+    info.cbSize = sizeof(info);
+    info.fMask = MIM_BACKGROUND;
+    info.hbrBack = highContrast ? GetSysColorBrush(COLOR_MENU) : GetMenuBrush(ThemeWorkspaceColors().panel);
+    SetMenuInfo(hmenu, &info);
+    if (highContrast) {
         return;
     }
 
-    // https://stackoverflow.com/questions/30353644/cmenu-border-color-on-mfc
-    static HBRUSH hbrBrush = nullptr;
-    static Color bgCol = (Color)-1;
-    Color col = ThemeMainWindowBackgroundColor();
-    if (!hbrBrush) {
-        bgCol = col;
-        hbrBrush = ::CreateSolidBrush(col);
-    } else {
-        if (col != bgCol) {
-            // in case theme changed
-            DeleteBrush(hbrBrush);
-            bgCol = col;
-            hbrBrush = ::CreateSolidBrush(col);
+    for (int i = 0; i < GetMenuItemCount(hmenu); i++) {
+        WCHAR text[1024]{};
+        MENUITEMINFOW item{};
+        item.cbSize = sizeof(item);
+        item.fMask = MIIM_BITMAP | MIIM_CHECKMARKS | MIIM_DATA | MIIM_FTYPE | MIIM_STRING;
+        item.dwTypeData = text;
+        item.cch = dimof(text);
+        if (!GetMenuItemInfoW(hmenu, i, TRUE, &item) || item.dwItemData ||
+            (item.fType & (MFT_OWNERDRAW | MFT_BITMAP)) || item.hbmpItem || item.hbmpChecked || item.hbmpUnchecked) {
+            continue;
         }
-    }
-
-    MENUINFO mi{};
-    mi.cbSize = sizeof(MENUINFO);
-    GetMenuInfo(hmenu, &mi);
-    mi.hbrBack = hbrBrush;
-    mi.fMask = MIM_BACKGROUND | MIM_STYLE | MIM_APPLYTOSUBMENUS;
-    SetMenuInfo(hmenu, &mi);
-
-    WCHAR buf[1024];
-
-    MENUITEMINFOW mii{};
-    mii.cbSize = sizeof(MENUITEMINFOW);
-
-    int n = GetMenuItemCount(hmenu);
-
-    for (int i = 0; i < n; i++) {
-        buf[0] = 0;
-        mii.fMask = MIIM_BITMAP | MIIM_CHECKMARKS | MIIM_DATA | MIIM_FTYPE | MIIM_STATE | MIIM_SUBMENU | MIIM_STRING;
-        mii.dwTypeData = &(buf[0]);
-        mii.cch = dimof(buf);
-        BOOL ok = GetMenuItemInfoW(hmenu, (uint)i, TRUE /* by position */, &mii);
-        ReportIf(!ok);
-        mii.fMask = MIIM_FTYPE | MIIM_DATA;
-        mii.fType |= MFT_OWNERDRAW;
-        if (mii.dwItemData != 0) {
-            auto modi = (MenuOwnerDrawInfo*)mii.dwItemData;
-            FreeMenuOwnerDrawInfo(modi);
-        }
-        auto modi = AllocStruct<MenuOwnerDrawInfo>();
-        g_menuDrawInfos.Append(modi);
-        modi->fState = mii.fState;
-        modi->fType = mii.fType;
-        modi->hbmpItem = mii.hbmpItem;
-        modi->hbmpChecked = mii.hbmpChecked;
-        modi->hbmpUnchecked = mii.hbmpUnchecked;
-        if (len(buf) > 0) {
-            modi->text = ToUtf8(buf);
-        }
-        mii.dwItemData = (ULONG_PTR)modi;
-        SetMenuItemInfoW(hmenu, (uint)i, TRUE /* by position */, &mii);
-
-        if (mii.hSubMenu != nullptr) {
-            MarkMenuOwnerDraw(mii.hSubMenu);
+        auto* data = AllocStruct<MenuOwnerDrawInfo>();
+        data->text = ToUtf8(text);
+        data->fType = item.fType;
+        VecAppend(g_menuDrawInfos, data);
+        item.fMask = MIIM_FTYPE | MIIM_DATA;
+        item.fType |= MFT_OWNERDRAW;
+        item.dwItemData = (ULONG_PTR)data;
+        if (!SetMenuItemInfoW(hmenu, i, TRUE, &item)) {
+            FreeMenuOwnerDrawInfo(data);
         }
     }
 }
-#endif
+
+LRESULT MenuChar(HMENU menu, WCHAR key) {
+    Vec<int> matches;
+    int highlighted = -1;
+    for (int i = 0; i < GetMenuItemCount(menu); i++) {
+        MENUITEMINFOW item{};
+        item.cbSize = sizeof(item);
+        item.fMask = MIIM_DATA | MIIM_STATE;
+        if (!GetMenuItemInfoW(menu, i, TRUE, &item)) {
+            continue;
+        }
+        if (item.fState & MFS_HILITE) {
+            highlighted = i;
+        }
+        auto* data = (MenuOwnerDrawInfo*)item.dwItemData;
+        if (VecFind(g_menuDrawInfos, data) < 0 || (item.fState & MFS_DISABLED)) {
+            continue;
+        }
+        MenuAccelText parsed = ParseMenuAccelTextTemp(data->text);
+        if (parsed.underlineOff < 0) {
+            continue;
+        }
+        WStr accel = ToWStrTemp(Str(parsed.display.s + parsed.underlineOff, parsed.underlineLen));
+        WCHAR chars[] = {key, accel.s[0]};
+        CharUpperBuffW(chars, dimof(chars));
+        if (chars[0] == chars[1]) {
+            VecAppend(matches, i);
+        }
+    }
+    if (len(matches) == 0) {
+        return MAKELRESULT(0, MNC_IGNORE);
+    }
+    int next = matches[0];
+    for (int index : matches) {
+        if (index > highlighted) {
+            next = index;
+            break;
+        }
+    }
+    return MAKELRESULT(next, len(matches) == 1 ? MNC_EXECUTE : MNC_SELECT);
+}
 
 static int GetMenuCheckMarkCx(HWND hwnd) {
     DpiSetFromHwnd(hwnd);
@@ -2819,21 +2835,24 @@ static int GetMenuCheckMarkCx(HWND hwnd) {
     return cx;
 }
 
-constexpr int kMenuPaddingY = 4;
-constexpr int kMenuPaddingX = 8;
+constexpr int kMenuPaddingY = 6;
+constexpr int kMenuPaddingX = 12;
 
-void MenuCustomDrawMesureItem(HWND hwnd, MEASUREITEMSTRUCT* mis) {
+bool MenuCustomDrawMesureItem(HWND hwnd, MEASUREITEMSTRUCT* mis) {
     DpiSetFromHwnd(hwnd);
     if (ODT_MENU != mis->CtlType) {
-        return;
+        return false;
     }
     auto* modi = (MenuOwnerDrawInfo*)mis->itemData;
 
+    if (VecFind(g_menuDrawInfos, modi) < 0) {
+        return false;
+    }
     bool isSeparator = bit::IsMaskSet(modi->fType, (uint)MFT_SEPARATOR);
     if (isSeparator) {
         mis->itemHeight = DpiScale(7);
         mis->itemWidth = DpiScale(33);
-        return;
+        return true;
     }
 
     Str text = modi && modi->text ? modi->text : StrL("Dummy");
@@ -2856,138 +2875,66 @@ void MenuCustomDrawMesureItem(HWND hwnd, MEASUREITEMSTRUCT* mis) {
     auto padY = DpiScale(kMenuPaddingY);
 
     int cxMenuCheckMark = GetMenuCheckMarkCx(hwnd);
-    mis->itemHeight += padY * 2;
-    mis->itemWidth = uint(dx + cxMenuCheckMark + (padX * 2));
+    mis->itemHeight = std::max((int)mis->itemHeight + padY * 2, DpiScale(kWorkspaceControlHeight));
+    mis->itemWidth = uint(dx + cxMenuCheckMark + (padX * 4));
+    return true;
 }
 
-// https://gist.github.com/kjk/1df108aa126b7d8e298a5092550a53b7
-// TODO: improve how we paint the menu:
-// - position text the right way (not just DT_CENTER)
-//   taking into account LTR mode
-// - paint shortcut (part after \t if exists) separately
-// - paint MFS_DISABLED state
-// - paint icons for system menus
-void MenuCustomDrawItem(HWND hwnd, DRAWITEMSTRUCT* dis) {
+bool MenuCustomDrawItem(HWND hwnd, DRAWITEMSTRUCT* dis) {
     DpiSetFromHwnd(hwnd);
-    if (ODT_MENU != dis->CtlType) {
-        return;
+    auto* data = (MenuOwnerDrawInfo*)dis->itemData;
+    if (dis->CtlType != ODT_MENU || VecFind(g_menuDrawInfos, data) < 0) {
+        return false;
     }
-    auto* modi = (MenuOwnerDrawInfo*)dis->itemData;
-    if (!modi) {
-        return;
-    }
-
-    // https://msdn.microsoft.com/en-us/library/windows/desktop/ms647578(v=vs.85).aspx
-
-    // low-order word of the dwTypeData member is the bitmap handle
-    // HBITMAP bmp = (HBITMAP)LOWORD(modi->dwTypeData) ?
-    // bool isBitmap = bit::IsMaskSet(modi->fType, (uint)MFT_BITMAP);
-
-    // ???
-    // bool isMenuBarBreak = bit::IsMaskSet(modi->fType, (uint)MFT_MENUBARBREAK);
-
-    // ???
-    // bool isMenuBreak = bit::IsMaskSet(modi->fType, (uint)MFT_MENUBREAK);
-
-    bool isSeparator = bit::IsMaskSet(modi->fType, (uint)MFT_SEPARATOR);
-
-    // default should be drawn in bold
-    // bool isDefault = bit::IsMaskSet(modi->fState, (uint)MFS_DEFAULT);
-
-    // disabled should be drawn grayed out
-    bool isDisabled = bit::IsMaskSet(modi->fState, (uint)MFS_DISABLED);
-
-    // don't know what that means
-    // bool isHilited = bit::IsMaskSet(modi->fState, (uint)MFS_HILITE);
-
-    // checked/unchecked state for check and radio menus
-    bool isChecked = bit::IsMaskSet(modi->fState, (uint)MFS_CHECKED);
-
-    // if isChecked, show as radio button (i.e. circle)
-    bool isRadioCheck = bit::IsMaskSet(modi->fType, (uint)MFT_RADIOCHECK);
-
-    PlatformFont* font = GetAppMenuFont();
+    WorkspaceColors colors = ThemeWorkspaceColors();
+    bool disabled = (dis->itemState & (ODS_DISABLED | ODS_GRAYED)) != 0;
+    bool selected = (dis->itemState & ODS_SELECTED) != 0;
+    bool checked = (dis->itemState & ODS_CHECKED) != 0;
+    bool rtl = IsUIRtl();
+    Color text = disabled ? colors.muted : colors.text;
     Gfx* gfx = GfxCreate(dis->hDC);
     defer {
         delete gfx;
     };
-
-    Color bgCol = ThemeMainWindowBackgroundColor();
-    Color txtCol = ThemeWindowTextColor();
-
-    bool isSelected = bit::IsMaskSet(dis->itemState, (uint)ODS_SELECTED);
-    if (isDisabled) {
-        txtCol = ThemeWindowTextDisabledColor();
-        if (isSelected) {
-            // subtle highlight for disabled selected items
-            bgCol = AccentColor(bgCol, 10);
+    gfx->SetMirrored(false);
+    Rect r = ToRect(dis->rcItem);
+    gfx->FillRect(r, colors.panel);
+    int pad = DpiScale(kMenuPaddingX);
+    int checkWidth = GetMenuCheckMarkCx(hwnd);
+    if (data->fType & MFT_SEPARATOR) {
+        gfx->DrawLine({r.x + pad, r.y + r.dy / 2, std::max(0, r.dx - pad * 2), 0}, colors.edge);
+        return true;
+    }
+    if (selected) {
+        Rect hover = r;
+        hover.Inflate(-DpiScale(4), -DpiScale(2));
+        gfx->FillRoundedRect(hover, DpiScale(kWorkspaceRadius), colors.soft);
+    }
+    Str shortcut;
+    Str label = ParseMenuTextTemp(data->text, &shortcut);
+    Rect textRect = r;
+    textRect.SubLR(pad + (rtl ? pad : checkWidth), pad + (rtl ? checkWidth : pad));
+    int textHeight = PlatformFontLineHeight(GetAppMenuFont());
+    textRect.y += std::max(0, (r.dy - textHeight) / 2);
+    textRect.dy = textHeight;
+    u32 flags = gfxTextSingleLine | (rtl ? gfxTextRight : gfxTextLeft);
+    DrawMenuText(gfx, label, textRect, flags, GetAppMenuFont(), text);
+    if (shortcut) {
+        gfx->DrawText(shortcut, textRect, gfxTextSingleLine | (rtl ? gfxTextLeft : gfxTextRight), GetAppMenuFont(),
+                      disabled ? text : colors.muted);
+    }
+    if (checked) {
+        int x = rtl ? r.Right() - pad - checkWidth / 2 : r.x + pad + checkWidth / 2;
+        int y = r.y + r.dy / 2;
+        int size = DpiScale(4);
+        if (data->fType & MFT_RADIOCHECK) {
+            gfx->FillEllipse({x - size / 2, y - size / 2, size, size}, colors.accent);
+        } else {
+            gfx->DrawLineAA({x - size, y}, {x - size / 4, y + size}, colors.accent, (float)DpiScale(2));
+            gfx->DrawLineAA({x - size / 4, y + size}, {x + size, y - size}, colors.accent, (float)DpiScale(2));
         }
-    } else if (isSelected) {
-        bgCol = AccentColor(bgCol, 40);
     }
-
-    Rect rc = ToRect(dis->rcItem);
-    int rcDy = rc.dy;
-
-    int cxCheckMark = GetMenuCheckMarkCx(hwnd);
-    int padY = DpiScale(kMenuPaddingY);
-    int padX = DpiScale(kMenuPaddingX);
-
-    gfx->FillRect(rc, bgCol);
-
-    if (isSeparator) {
-        ReportIf(len(modi->text) != 0);
-        int sx = rc.x + cxCheckMark;
-        int y = rc.y + (rcDy / 2);
-        int ex = rc.x + rc.dx - padX;
-        gfx->DrawLine({sx, y, ex - sx, 0}, txtCol);
-        return;
-    }
-
-    // TODO: probably could be a bitmap etc.
-    if (len(modi->text) == 0) {
-        return;
-    }
-
-    Str shortcutText = {};
-    TempStr menuText = ParseMenuTextTemp(modi->text, &shortcutText);
-
-    rc.y += padY;
-    rc.dy -= padY;
-    rc.x += cxCheckMark;
-    rc.dx -= cxCheckMark;
-    DrawMenuText(gfx, menuText, rc, gfxTextSingleLine, font, txtCol);
-    if (shortcutText) {
-        rc = ToRect(dis->rcItem);
-        rc.y += padY;
-        rc.dy -= padY;
-        rc.dx -= padX + (cxCheckMark / 2);
-        gfx->DrawText(shortcutText, rc, gfxTextSingleLine | gfxTextRight, font, txtCol);
-    }
-
-    constexpr int kRadioCircleDx = 6;
-    if (isChecked) {
-        rc = ToRect(dis->rcItem);
-        // draw radio check indicator (a circle)
-        if (isRadioCheck) {
-            int dx = DpiScale(kRadioCircleDx);
-            int offX = DpiScale(1); // why? beause it looks better
-            rc.x = rc.x + offX + (cxCheckMark / 2) - (dx / 2);
-            rc.dx = dx;
-            rc.y = rc.y + (rcDy / 2) - (dx / 2);
-            rc.dy = dx;
-            gfx->FillEllipse(rc, txtCol);
-            return;
-        }
-
-        // draw a checkmark
-        int offX = DpiScale(6); // 6 is chosen experimentally
-        Point p0 = {rc.x + offX, rc.y + (rcDy / 2)};
-        Point p1 = {rc.x + (cxCheckMark / 2), rc.y + rc.dy - (padY * 3)};
-        Point p2 = {rc.x + cxCheckMark - offX, rc.y + (padY * 3)};
-        gfx->DrawLineAA(p0, p1, txtCol, 2);
-        gfx->DrawLineAA(p1, p2, txtCol, 2);
-    }
+    return true;
 }
 
 HMENU BuildMenu(MainWindow* win) {
@@ -3008,6 +2955,7 @@ void UpdateAppMenu(MainWindow* win, HMENU m) {
     if (!win) {
         return;
     }
+    FreeMenuOwnerDrawInfoData(m);
     UINT_PTR id = (UINT_PTR)GetMenuItemID(m, 0);
     if (id == menuDefFile[0].idOrSubmenu) {
         RebuildFileMenu(win->CurrentTab(), m);
@@ -3029,7 +2977,7 @@ void UpdateAppMenu(MainWindow* win, HMENU m) {
         RebuildReadAloudMenu(win, m, true, win->contextMenuPtValid);
     }
     MenuUpdateStateForWindow(win);
-    MarkMenuOwnerDraw(win->menu, true);
+    MarkMenuOwnerDraw(m);
 }
 
 // show/hide top-level menu bar. This doesn't persist across launches
@@ -3094,7 +3042,7 @@ void ToggleMenuBar(MainWindow* win, bool showTemporarily) {
 static int MenuBarToolbarIdealDy() {
     PlatformFont* font = GetAppMenuFont();
     int dy = PlatformFontLineHeight(font) + DpiScale(4);
-    int minDy = DpiScale(kTabBarDy);
+    int minDy = DpiScale(kWorkspaceControlHeight);
     return std::max(dy, minDy);
 }
 
@@ -3123,7 +3071,7 @@ static LRESULT CALLBACK MenuBarReBarWndProc(HWND hWnd, UINT uMsg, WPARAM wParam,
     if (WM_ERASEBKGND == uMsg) {
         // always paint background with theme color to avoid gray strips in light theme
         HDC hdc = (HDC)wParam;
-        Color bgCol = ThemeControlBackgroundColor();
+        Color bgCol = ThemeWorkspaceColors().panel;
         auto* bgBrush = CreateSolidBrush(bgCol);
         HdcFillRect(hdc, HwndClientRect(hWnd), bgBrush);
         DeleteObject(bgBrush);
@@ -3135,16 +3083,34 @@ static LRESULT CALLBACK MenuBarReBarWndProc(HWND hWnd, UINT uMsg, WPARAM wParam,
         if (win && hdr->code == NM_CUSTOMDRAW && hdr->hwndFrom == win->hwndMenuToolbar) {
             NMTBCUSTOMDRAW* custDraw = (NMTBCUSTOMDRAW*)hdr;
             switch (custDraw->nmcd.dwDrawStage) {
-                case CDDS_PREPAINT:
+                case CDDS_PREPAINT: {
+                    HdcFillRect(custDraw->nmcd.hdc, HwndClientRect(win->hwndMenuToolbar), ThemeWorkspaceColors().panel);
                     return CDRF_NOTIFYITEMDRAW;
+                }
                 case CDDS_ITEMPREPAINT: {
-                    auto col = ThemeWindowTextColor();
-                    UINT itemState = custDraw->nmcd.uItemState;
-                    if (itemState & CDIS_DISABLED) {
-                        col = ThemeWindowTextDisabledColor();
+                    WorkspaceColors colors = ThemeWorkspaceColors();
+                    UINT state = custDraw->nmcd.uItemState;
+                    Rect r = ToRect(custDraw->nmcd.rc);
+                    Gfx* gfx = GfxCreate(custDraw->nmcd.hdc);
+                    defer {
+                        delete gfx;
+                    };
+                    gfx->FillRect(r, colors.panel);
+                    if (state & (CDIS_HOT | CDIS_SELECTED)) {
+                        Rect hover = r;
+                        hover.Inflate(-DpiScale(2), -DpiScale(2));
+                        gfx->FillRoundedRect(hover, DpiScale(kWorkspaceRadius), colors.soft);
                     }
-                    custDraw->clrText = col;
-                    return CDRF_DODEFAULT;
+                    WCHAR label[256]{};
+                    SendMessageW(win->hwndMenuToolbar, TB_GETBUTTONTEXTW, custDraw->nmcd.dwItemSpec, (LPARAM)label);
+                    r.y += std::max(0, (r.dy - PlatformFontLineHeight(GetAppMenuFont())) / 2);
+                    r.x += DpiScale(6);
+                    Color text = state & CDIS_DISABLED ? colors.muted : colors.text;
+                    if (ThemeUsesHighContrastColors() && (state & (CDIS_HOT | CDIS_SELECTED))) {
+                        text = colors.onAccent;
+                    }
+                    DrawMenuText(gfx, ToUtf8Temp(label), r, gfxTextSingleLine, GetAppMenuFont(), text);
+                    return CDRF_SKIPDEFAULT;
                 }
             }
         }
@@ -3371,7 +3337,7 @@ void CreateMenuBarRebar(MainWindow* win) {
     REBARINFO rbi{};
     rbi.cbSize = sizeof(REBARINFO);
     SendMessageW(win->hwndMenuReBar, RB_SETBARINFO, 0, (LPARAM)&rbi);
-    SendMessageW(win->hwndMenuReBar, RB_SETBKCOLOR, 0, ThemeControlBackgroundColor());
+    SendMessageW(win->hwndMenuReBar, RB_SETBKCOLOR, 0, ThemeWorkspaceColors().panel);
 
     style = WS_CHILD | WS_CLIPSIBLINGS | TBSTYLE_FLAT | TBSTYLE_LIST;
     style |= CCS_NODIVIDER | CCS_NOPARENTALIGN;
@@ -3513,6 +3479,7 @@ bool HandleMenuBarCommand(MainWindow* win, int cmdId) {
 
         HHOOK hook = SetWindowsHookExW(WH_MSGFILTER, MenuBarMsgFilterHook, nullptr, GetCurrentThreadId());
         TrackPopupMenu(subMenu, flags, btnRect.x, btnRect.y + btnRect.dy, 0, win->hwndFrame, nullptr);
+        FreeMenuOwnerDrawInfoData(subMenu);
         if (hook) {
             UnhookWindowsHookEx(hook);
         }

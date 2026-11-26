@@ -107,8 +107,8 @@ static void UpdateTabTitle(WindowTab* tab) {
 int GetTabbarHeight(HWND hwnd, float factor) {
     DpiSetFromHwnd(hwnd);
     PlatformFont* font = GetAppFont();
-    int tabDy = DpiScale(kTabBarDy);
-    int fontDyWithPadding = PlatformFontLineHeight(font) + DpiScale(2);
+    int tabDy = DpiScale(kWorkspaceTabHeight);
+    int fontDyWithPadding = PlatformFontLineHeight(font) + DpiScale(kWorkspaceTabInset * 2);
     tabDy = std::max(fontDyWithPadding, tabDy);
     // Guard against the bad per-window DPI Wine reports (93e5b4e47: the tab bar
     // and caption came out tiny). Wine only, deliberately: we are PerMonitorV2,
@@ -117,16 +117,17 @@ int GetTabbarHeight(HWND hwnd, float factor) {
     // tab bar too tall on any monitor scaled lower than the primary
     // (discussion #4831).
     if (IsRunningOnWine()) {
-        int minDy = DpiScaleByDpi(DpiGetForHwnd(HWND_DESKTOP), kTabBarDy);
-        int minFontDy = PlatformFontLineHeight(font) + DpiScaleByDpi(DpiGetForHwnd(HWND_DESKTOP), 2);
+        int minDy = DpiScaleByDpi(DpiGetForHwnd(HWND_DESKTOP), kWorkspaceTabHeight);
+        int minFontDy =
+            PlatformFontLineHeight(font) + DpiScaleByDpi(DpiGetForHwnd(HWND_DESKTOP), kWorkspaceTabInset * 2);
         minDy = std::max(minFontDy, minDy);
         tabDy = std::max(tabDy, minDy);
         int res = (int)((float)tabDy * factor);
         logf(
             "GetTabbarHeight: hwnd=%p factor=%g dpi=%d desktopDpi=%d tabDyScaled=%d fontDy=%d "
             "minDy=%d result=%d\n",
-            hwnd, factor, DpiGetForHwnd(hwnd), DpiGetForHwnd(HWND_DESKTOP), DpiScale(kTabBarDy), fontDyWithPadding,
-            minDy, res);
+            hwnd, factor, DpiGetForHwnd(hwnd), DpiGetForHwnd(HWND_DESKTOP), DpiScale(kWorkspaceTabHeight),
+            fontDyWithPadding, minDy, res);
         return res;
     }
     return (int)((float)tabDy * factor);
@@ -684,6 +685,9 @@ void CreateTabbar(MainWindow* win) {
     args.isRtl = false; // LTR hwnd; RTL tab order follows parent frame (see UpdateWindowRtlLayout)
 
     TabsCtrl* tabsCtrl = new TabsCtrl();
+    tabsCtrl->cornerRadius = kWorkspaceRadius;
+    tabsCtrl->tabInset = kWorkspaceTabInset;
+    tabsCtrl->textPadding = kWorkspaceTextPadding;
     tabsCtrl->onTabClosed = MkFunc1(MainWindowTabClosed, win);
     tabsCtrl->onSelectionChanging = MkFunc1(MainWindowTabSelectionChanging, win);
     tabsCtrl->onSelectionChanged = MkFunc1(MainWindowTabSelectionChanged, win);
@@ -774,7 +778,7 @@ static WindowTab* InsertHomeTab(MainWindow* win, bool deferUpdate) {
     homeTab->type = WindowTab::Type::About;
     homeTab->canvasRc = win->canvasRc;
     TabInfo* newTab = new TabInfo();
-    newTab->text = str::Dup(StrL("Home"));
+    newTab->text = str::Dup(Tr("Home"));
     newTab->tooltip = {};
     newTab->isPinned = true;
     newTab->canClose = true;

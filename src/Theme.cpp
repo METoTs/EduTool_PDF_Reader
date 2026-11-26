@@ -54,20 +54,20 @@ TrN("Charcoal")
 static Str themesTxt = StrL(R"(Themes [
     [
         Name = Light
-        TextColor = #000000
-        BackgroundColor = #f2f2f2
-        ControlBackgroundColor = #ffffff
-        ActiveTabBackgroundColor = #ffffff
-        InactiveTabBackgroundColor = #e6e6e6
-        LinkColor = #0020a0
-        DisabledTextColor = #808080
-        DarkerTextColor = #404040
-        HotBackgroundColor = #e8e8e8
-        EdgeColor = #c0c0c0
-        HotEdgeColor = #808080
-        DisabledEdgeColor = #d0d0d0
+        TextColor = #39342F
+        BackgroundColor = #F5F3EE
+        ControlBackgroundColor = #FFFEFC
+        ActiveTabBackgroundColor = #FFFEFC
+        InactiveTabBackgroundColor = #EDE9E2
+        LinkColor = #7762CC
+        DisabledTextColor = #918A80
+        DarkerTextColor = #7C756C
+        HotBackgroundColor = #EEE9F8
+        EdgeColor = #E4DFD6
+        HotEdgeColor = #918A80
+        DisabledEdgeColor = #EDE9E2
         ErrorBackgroundColor = #ffe0e0
-        NotificationBackgroundColor = #fafafa
+        NotificationBackgroundColor = #FFFEFC
         NotificationHighlightColor = #ffee70
         NotificationHighlightTextColor = #8d0801
         ColorizeControls = false
@@ -723,6 +723,17 @@ static bool IsDefaultMainWinColor(ParsedColor* col) {
     return col->parsedOk && col->col == kMainWinBgColDefault;
 }
 
+constexpr int kWorkspaceLightTheme = 0;
+constexpr int kWorkspaceDarkTheme = 1;
+
+static bool UseWorkspacePalette() {
+    if (gCurrThemeIndex != kWorkspaceLightTheme) {
+        return gCurrThemeIndex == kWorkspaceDarkTheme;
+    }
+    ParsedColor* bg = GetPrefsColor(gSettings->mainWindowBackground);
+    return !bg->parsedOk || IsDefaultMainWinColor(bg);
+}
+
 // true if Windows "choose your default app mode" is set to dark
 static bool OsAppsUseDarkMode() {
     DWORD val = 1; // AppsUseLightTheme defaults to 1 (light)
@@ -850,9 +861,20 @@ static void UpdateGuiColorsFromTheme() {
     gColsRichText[kColRichLink] = link;
     gColsRichText[kColRichBg] = ctlBg;
 
-    gColsTab[kColTabText] = text;
-    gColsTab[kColTabBg] = ThemeActiveTabBackgroundColor();
-    gColsTab[kColTabInactiveBg] = ThemeInactiveTabBackgroundColor();
+    WorkspaceColors workspace = ThemeWorkspaceColors();
+    bool useWorkspace = UseWorkspacePalette();
+    gColsTab[kColTabText] = workspace.text;
+    gColsTab[kColTabBg] = useWorkspace ? workspace.soft : ThemeActiveTabBackgroundColor();
+    gColsTab[kColTabInactiveBg] = useWorkspace ? workspace.panel : ThemeInactiveTabBackgroundColor();
+    gColsTab[kColTabStripBg] = workspace.panel;
+    gColsTab[kColTabHoverBg] = gUseHighContrast ? workspace.panel : workspace.soft;
+    gColsTab[kColTabMutedText] = workspace.muted;
+    gColsTab[kColTabSelectedText] = workspace.text;
+    gColsTab[kColTabAccent] = workspace.accent;
+    if (gUseHighContrast) {
+        gColsTab[kColTabBg] = workspace.accent;
+        gColsTab[kColTabSelectedText] = workspace.onAccent;
+    }
 
     // custom top-level windows (dialogs, popups) sit their content on ctlBg,
     // like the side panels; a window that wants something else (the toolbar's
@@ -1055,6 +1077,55 @@ Color ThemeWindowBackgroundColor() {
     }
     auto col = GetThemeCol(gCurrentTheme->backgroundColor, kColRed);
     return col;
+}
+
+// Shared by the window chrome and the paper workspace.
+WorkspaceColors ThemeWorkspaceColors() {
+    if (gUseHighContrast) {
+        return {SysWindowBgColor(),    SysWindowBgColor(),    SysWindowBgColor(),
+                SysWindowTextColor(),  SysWindowTextColor(),  SysWindowTextColor(),
+                SysHighlightBgColor(), SysHighlightBgColor(), SysHighlightTextColor()};
+    }
+    if (gCurrThemeIndex == kWorkspaceLightTheme && UseWorkspacePalette()) {
+        return {RGB(245, 243, 238), RGB(255, 254, 252), RGB(245, 243, 238), RGB(57, 52, 47), RGB(124, 117, 108),
+                RGB(228, 223, 214), RGB(119, 98, 204),  RGB(238, 233, 248), kColWhite};
+    }
+    if (gCurrThemeIndex == kWorkspaceDarkTheme) {
+        return {RGB(21, 23, 30), RGB(28, 30, 39),   RGB(36, 40, 50), RGB(235, 237, 245), RGB(167, 174, 192),
+                RGB(48, 52, 64), RGB(105, 88, 222), RGB(48, 42, 74), kColWhite};
+    }
+    Color accent = ThemeWindowLinkColor();
+    return {ThemeWindowBackgroundColor(),
+            ThemeControlBackgroundColor(),
+            ThemeMainWindowBackgroundColor(),
+            ThemeWindowTextColor(),
+            ThemeWindowDarkerTextColor(),
+            ThemeEdgeColor(),
+            accent,
+            ThemeHotBackgroundColor(),
+            IsLightColor(accent) ? kColBlack : kColWhite};
+}
+
+void DrawWorkspacePaperShadow(HDC dc, Rect paper) {
+    if (ThemeUsesHighContrastColors() || paper.IsEmpty()) return;
+    auto c = ThemeWorkspaceColors();
+    Gdiplus::Graphics g(dc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    Color shadow = IsLightColor(c.background) ? c.text : kColBlack;
+    Gdiplus::SolidBrush shade(Gdiplus::Color(3, GetRValue(shadow), GetGValue(shadow), GetBValue(shadow)));
+    for (int layer = 10; layer > 0; layer--) {
+        Rect r = paper;
+        r.Offset(0, DpiScale(3));
+        r.Inflate(DpiScale(layer), DpiScale(layer));
+        float d = (float)DpiScale(12 + layer);
+        Gdiplus::GraphicsPath path;
+        path.AddArc((float)r.x, (float)r.y, d, d, 180, 90);
+        path.AddArc(r.Right() - d, (float)r.y, d, d, 270, 90);
+        path.AddArc(r.Right() - d, r.Bottom() - d, d, d, 0, 90);
+        path.AddArc((float)r.x, r.Bottom() - d, d, d, 90, 90);
+        path.CloseFigure();
+        g.FillPath(&shade, &path);
+    }
 }
 
 Color ThemeWindowTextColor() {

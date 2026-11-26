@@ -15,7 +15,7 @@
 // keyboard state doesn't stick on the test machine).
 
 import { writeFileSync } from "node:fs";
-import { cmdId, tmpPath, assemblePdf } from "./util";
+import { cmdId, tmpPath, assemblePdf, writeAppdata } from "./util";
 import { findCanvas, launchControlled, killAndWait } from "./win-automation";
 import {
   captureWindowPixels,
@@ -154,7 +154,8 @@ export async function testit(): Promise<void> {
   const pdf = tmpPath("issue-1699.pdf");
   writeFileSync(pdf, makeQuadrantPdf(), "latin1");
 
-  const { proc, client, frame } = await launchControlled([pdf]);
+  const dir = writeAppdata("issue-1699-settings", "OriginalDocumentColors = true");
+  const { proc, client, frame } = await launchControlled(["-appdata", dir, pdf]);
   try {
     await client.waitForRenderIdle();
     const canvas = findCanvas(frame);

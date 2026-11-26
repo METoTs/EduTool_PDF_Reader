@@ -100,6 +100,10 @@ struct TabsCtrl : VirtCtrl {
     // dx of tab if there's more space available
     int tabDefaultDx = 300;
 
+    int cornerRadius = 0;
+    int tabInset = 0;
+    int textPadding = 8;
+
     Vec<TabInfo*> tabs;
     // VirtRoot over this control on `hwnd`; does not own us
     VirtRoot* vroot = nullptr;
@@ -128,8 +132,7 @@ struct TabsCtrl : VirtCtrl {
     MigrationHandler onTabMigration;
     DraggedHandler onTabDragged;
 
-    // colors: kColTab* (the unselected and hovered shades are derived from
-    // kColTabBg; a tab with a TabInfo::tabColor of its own overrides it)
+    // kColTab* defaults; TabInfo::tabColor overrides an individual tab's fill.
 
     Size tabSize{-1, -1};
 

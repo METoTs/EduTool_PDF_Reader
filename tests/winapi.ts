@@ -136,6 +136,17 @@ const gdi32 = dlopen("gdi32.dll", {
   },
 });
 
+export function getControlFont(hwnd: number): { face: string; height: number; weight: number } | null {
+  const font = sendMessage(hwnd, 0x0031, 0, 0); // WM_GETFONT
+  const data = Buffer.alloc(92); // LOGFONTW
+  if (!font || !gdi32.symbols.GetObjectW(BigInt(font), data.length, ptr(data))) return null;
+  return {
+    face: data.subarray(28).toString("utf16le").replace(/\0.*$/, ""),
+    height: data.readInt32LE(0),
+    weight: data.readInt32LE(16),
+  };
+}
+
 const shell32 = dlopen("shell32.dll", {
   SHAppBarMessage: { args: [FFIType.u32, FFIType.ptr], returns: FFIType.u64 },
 });

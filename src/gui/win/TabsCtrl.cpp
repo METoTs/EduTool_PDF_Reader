@@ -142,7 +142,7 @@ Color TabCtrl::BgColor() {
     if (isSelected) {
         return selected;
     }
-    return isUnderMouse ? AccentColor(inactive, 10) : inactive;
+    return isUnderMouse ? GetColor(kColTabHoverBg) : inactive;
 }
 
 Size TabCtrl::GetIdealSize() {
@@ -214,14 +214,27 @@ void TabCtrl::Paint(VirtPaintCtx& ctx) {
     HWND hwnd = GetHwnd();
     Rect r = ctx.bounds;
     Color tabBgCol = BgColor();
-    Color textColor = TabTextColorForBackground(GetColor(kColTabText), tabBgCol);
+    int textSlot = IsSelected() ? kColTabSelectedText : IsUnderMouse() ? kColTabText : kColTabMutedText;
+    Color textColor = TabTextColorForBackground(GetColor(textSlot), tabBgCol);
     if (ti->isError) {
         // a tab whose document failed to load shows its title in red, shaded
         // to stay readable on light and dark tab backgrounds
         textColor = IsLightColor(tabBgCol) ? MkRgb(0xC4, 0x1E, 0x1E) : MkRgb(0xFF, 0x6A, 0x6A);
     }
 
-    gfx->FillRect(r, tabBgCol);
+    Rect surface = r;
+    int inset = DpiScale(tabsCtrl->tabInset);
+    surface.Inflate(-std::min(inset, r.dx / 4), -std::min(inset, r.dy / 4));
+    gfx->FillRoundedRect(surface, DpiScale(tabsCtrl->cornerRadius), tabBgCol);
+    if (IsSelected() && tabsCtrl->cornerRadius > 0) {
+        int pad = DpiScale(tabsCtrl->textPadding);
+        int width = surface.dx - pad * 2;
+        if (width > 0) {
+            int height = DpiScale(2);
+            gfx->FillRoundedRect({surface.x + pad, surface.Bottom() - height, width, height}, height / 2,
+                                 GetColor(kColTabAccent));
+        }
+    }
 
     bool isRtl = IsTabsRtl(hwnd);
     PlatformFont* font = tabsCtrl->GetFont();
@@ -229,7 +242,7 @@ void TabCtrl::Paint(VirtPaintCtx& ctx) {
     // draw text — inset from the close glyph (size varies with tab height),
     // or using the full tab width when the ✕ is hidden
     Rect rTxt = r;
-    int textPad = DpiScale(8);
+    int textPad = DpiScale(tabsCtrl->textPadding);
     int textGap = DpiScale(4);
     bool closeVisible = CloseVisible();
     if (isRtl) {
@@ -292,6 +305,9 @@ void TabCtrl::Paint(VirtPaintCtx& ctx) {
 
     // the ✕ blends into the tab, so it takes the tab's background
     closeBtn->SetColor(kColCloseCircle, tabBgCol);
+    closeBtn->SetColor(kColCloseX, textColor);
+    closeBtn->SetColor(kColCloseXHover, textColor);
+    closeBtn->SetColor(kColCloseCircleHover, AccentColor(tabBgCol, 20));
 }
 
 void TabCtrl::OnMouseDown(VirtMouseEvent* ev) {
@@ -1012,7 +1028,7 @@ LRESULT TabsCtrl::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             HDC hdc = GetDC(hwnd);
-            Color bgCol = GetColor(kColTabBg);
+            Color bgCol = GetColor(kColTabStripBg);
             if (vroot) {
                 PaintVirtTree(vroot, hdc, clientRc, bgCol);
             } else {

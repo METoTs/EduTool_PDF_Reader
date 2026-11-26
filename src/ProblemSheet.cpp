@@ -156,25 +156,8 @@ static void CloseCapture(ProblemSheet*);
 static LRESULT CALLBACK WorkspaceWndProc(HWND, UINT, WPARAM, LPARAM);
 static void LayoutWorkspace(ProblemSheet*);
 
-struct WorkspaceColors {
-    COLORREF background, panel, canvas, text, muted, edge, accent, soft;
-};
-
-static WorkspaceColors PaperColors() {
-    if (ThemeUsesHighContrastColors()) {
-        return {SysWindowBgColor(),   SysWindowBgColor(),   SysWindowBgColor(),    SysWindowTextColor(),
-                SysWindowTextColor(), SysWindowTextColor(), SysHighlightBgColor(), SysHighlightBgColor()};
-    }
-    if (IsLightColor(ThemeWindowBackgroundColor())) {
-        return {RGB(246, 247, 250), RGB(252, 252, 253), RGB(237, 240, 245), RGB(41, 44, 55),
-                RGB(102, 109, 125), RGB(225, 228, 237), RGB(105, 88, 222),  RGB(238, 235, 254)};
-    }
-    return {RGB(21, 23, 30),    RGB(28, 30, 39), RGB(36, 40, 50),   RGB(235, 237, 245),
-            RGB(167, 174, 192), RGB(48, 52, 64), RGB(105, 88, 222), RGB(48, 42, 74)};
-}
-
 Color PaperWorkspaceCanvasColor() {
-    return PaperColors().canvas;
+    return ThemeWorkspaceColors().background;
 }
 
 static Gdiplus::Color PaperColor(COLORREF color) {
@@ -210,7 +193,7 @@ static void PaperText(HDC dc, HFONT font, Str text, Rect r, COLORREF color, UINT
 }
 
 static void PaintPaperButton(ProblemSheet* s, DRAWITEMSTRUCT* item) {
-    WorkspaceColors c = PaperColors();
+    WorkspaceColors c = ThemeWorkspaceColors();
     bool primary = item->CtlID == SheetSave || item->CtlID == SheetConfirm || item->CtlID == SheetCapture;
     bool selected = (item->CtlID == WorkspaceReader && !s->studio) || (item->CtlID == WorkspaceStudio && s->studio);
     bool hot = GetPropW(item->hwndItem, L"EduToolHot") != nullptr || (item->itemState & ODS_SELECTED);
@@ -871,7 +854,7 @@ static void PaintSheet(ProblemSheet* s, HDC dc) {
         s->paintSize = client.Size();
     }
     HDC mem = s->paintDC;
-    WorkspaceColors colors = PaperColors();
+    WorkspaceColors colors = ThemeWorkspaceColors();
     HdcFillRect(mem, client, colors.background);
     PaperRoundRect(mem, client, colors.panel, colors.edge, 14);
     {
@@ -1286,7 +1269,7 @@ void LayoutPaperWorkspace(MainWindow* win) {
 }
 
 static void PaintWorkspace(ProblemSheet* s, HDC dc) {
-    WorkspaceColors c = PaperColors();
+    WorkspaceColors c = ThemeWorkspaceColors();
     Rect r = HwndClientRect(s->workspace);
     HdcFillRect(dc, r, c.background);
     HdcFillRect(dc, {0, 0, r.dx, DpiScale(62)}, c.panel);
@@ -1548,12 +1531,12 @@ static LRESULT CALLBACK CaptureWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
                 Rect r = CaptureRect(s);
                 Gdiplus::Graphics g(dc);
                 Gdiplus::SolidBrush fill(Gdiplus::Color(32, 105, 88, 222));
-                Gdiplus::Pen pen(PaperColor(PaperColors().accent), 1.5f);
+                Gdiplus::Pen pen(PaperColor(ThemeWorkspaceColors().accent), 1.5f);
                 g.FillRectangle(&fill, r.x, r.y, r.dx, r.dy);
                 g.DrawRectangle(&pen, r.x, r.y, r.dx, r.dy);
             }
             SetBkMode(dc, OPAQUE);
-            SetBkColor(dc, PaperColors().accent);
+            SetBkColor(dc, ThemeWorkspaceColors().accent);
             SetTextColor(dc, RGB(255, 255, 255));
             RECT hint = {12, 8, s->canvasRect.dx - 12, 34};
             DrawTextW(dc, L"문제 영역을 드래그하세요 · Esc: 취소 · 한 번에 한 페이지 영역 캡처", -1, &hint,

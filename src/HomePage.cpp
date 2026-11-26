@@ -148,6 +148,25 @@ static Str SelectedTipLine() {
     if (!gSettings->showTips || gSelectedTipIdx < 0) {
         return {};
     }
+    if (str::Eq(gSettings->uiLanguage, StrL("kr"))) {
+        const Str tips[] = {
+            StrL("도움말: [스크롤 막대 모양](CmdChangeScrollbar)을 바꿀 수 있습니다."),
+            StrL("도움말: [단축키](Help/Customize-keyboard-shortcuts)를 원하는 대로 설정하세요."),
+            StrL("도움말: [도구 모음](Help/Customize-toolbar)에 자주 쓰는 기능을 배치하세요."),
+            StrL("도움말: (Key/CmdCommandPalette)로 [모든 명령](CmdCommandPalette)을 검색하세요."),
+            StrL("도움말: [모든 명령](CmdCommandPalette)에서 `#`을 입력하면 최근 문서를 찾을 수 있습니다."),
+            StrL("도움말: [PDF에서 텍스트 추출](Help/Tool-x-extract-text-from-pdf)을 사용할 수 있습니다."),
+            StrL("도움말: (Key/CmdToggleMenuBar)로 [메뉴 표시](CmdToggleMenuBar)를 바꿀 수 있습니다."),
+            StrL("도움말: (Key/CmdToggleToolbar)로 [도구 모음 표시](CmdToggleToolbar)를 바꿀 수 있습니다."),
+            StrL("도움말: [PDF 주석 편집](Help/Editing-annotations)을 사용할 수 있습니다."),
+            StrL("도움말: 링크에 마우스를 올려 [인용 미리보기](CmdToggleHoverPreview)를 확인하세요."),
+        };
+        const Str promos[] = {
+            StrL("[Edna](https://edna.arslexis.io): 웹에서 사용하는 메모 도구입니다."),
+            StrL("[MarkLexis](https://marklexis.arslexis.io): 웹에서 북마크를 관리하는 도구입니다."),
+        };
+        return gSelectedIsPromo ? promos[gSelectedTipIdx % dimofi(promos)] : tips[gSelectedTipIdx % dimofi(tips)];
+    }
     StrVec& v = gSelectedIsPromo ? gPromoLines : gTipLines;
     if (gSelectedTipIdx >= len(v)) {
         return {};
@@ -212,8 +231,8 @@ constexpr int kAboutRectPadding = 8;
 
 constexpr int kInnerPadding = 8;
 
-static const Str kSumatraTxtFont = StrL("Arial Black");
-constexpr int kSumatraTxtFontSize = 24;
+static const Str kSumatraTxtFont = StrL("Segoe UI");
+constexpr int kSumatraTxtFontSize = 28;
 
 constexpr int kLayoutLtr = 0;
 
@@ -235,10 +254,10 @@ static AboutRow gAboutRows[] = {
     // isn't known until runtime (32/64-bit, debug)
     {StrL("version"), {}, {}},
     {StrL("built on"), StrL(__DATE__ " " __TIME__), {}},
-    {StrL("manual"), StrL("SumatraPDF manual"), StrL("https://www.sumatrapdfreader.org/docs/SumatraPDF-documentation")},
+    {StrL("manual"), StrL("PDF reader manual"), StrL("https://www.sumatrapdfreader.org/docs/SumatraPDF-documentation")},
     {StrL("version history"), StrL("What's new"), StrL("https://www.sumatrapdfreader.org/docs/Version-history")},
-    {StrL("website"), StrL("SumatraPDF website"), Str(kWebsiteURL)},
-    {StrL("forums"), StrL("SumatraPDF forums"), StrL("https://github.com/sumatrapdfreader/sumatrapdf/discussions")},
+    {StrL("website"), StrL("PDF engine website"), Str(kWebsiteURL)},
+    {StrL("forums"), StrL("PDF reader community"), StrL("https://github.com/sumatrapdfreader/sumatrapdf/discussions")},
     {StrL("licenses"), StrL("Various Open Source"),
      StrL("https://github.com/sumatrapdfreader/sumatrapdf/blob/master/AUTHORS")},
 #ifdef GIT_COMMIT_ID_STR
@@ -312,17 +331,8 @@ static TempStr GetAppVersionTemp() {
     return s;
 }
 
-constexpr Color kCol1 = MkRgb(196, 64, 50);
-constexpr Color kCol2 = MkRgb(227, 107, 35);
-constexpr Color kCol3 = MkRgb(93, 160, 40);
-constexpr Color kCol4 = MkRgb(69, 132, 190);
-constexpr Color kCol5 = MkRgb(112, 115, 207);
-
 static Kind kindSumatraLogo = "sumatraLogo";
 
-// the app name centered in its bounds, each letter in a different color (so it
-// can't be a VirtText). The version isn't part of it: it is the first row of
-// the About table
 struct SumatraLogo : VirtCtrl {
     PlatformFont* font = nullptr; // not owned
 
@@ -337,7 +347,7 @@ SumatraLogo::SumatraLogo() {
 }
 
 Size SumatraLogo::GetIdealSize() {
-    Size sz = PlatformFontMeasureText(font, StrL(kAppName));
+    Size sz = PlatformFontMeasureText(font, StrL("edutool"));
     HWND hwnd = GetHwnd();
     sz.dy += DpiScale(kAboutBoxMarginDy * 2);
     sz.dx += 2 * DpiScale(kInnerPadding);
@@ -345,18 +355,7 @@ Size SumatraLogo::GetIdealSize() {
 }
 
 void SumatraLogo::Paint(VirtPaintCtx& ctx) {
-    static Color cols[] = {kCol1, kCol2, kCol3, kCol4, kCol5, kCol5, kCol4, kCol3, kCol2, kCol1};
-    Size txtSize = PlatformFontMeasureText(font, StrL(kAppName));
-    Rect r = ctx.bounds;
-    Point pt{r.x + ((r.dx - txtSize.dx) / 2), r.y + ((r.dy - txtSize.dy) / 2)};
-    char buf[2] = {};
-    for (int i = 0; i < len(kAppName); i++) {
-        buf[0] = kAppName[i];
-        Str letter{buf, 1};
-        Size sz = PlatformFontMeasureText(font, letter);
-        ctx.gfx->DrawText(letter, {pt.x, pt.y, sz.dx, sz.dy}, 0, font, cols[i % dimofi(cols)]);
-        pt.x += sz.dx;
-    }
+    ctx.gfx->DrawText(StrL("edutool"), ctx.bounds, gfxTextCenter | gfxTextVCenter, font, ThemeWorkspaceColors().text);
 }
 
 static TempStr TrimGitTemp(Str s) {
@@ -504,7 +503,7 @@ void AboutCtrl::Sync() {
         }
     }
 
-    logo->font = GetUserGuiFont(kSumatraTxtFont, DpiScale(kSumatraTxtFontSize));
+    logo->font = GetUserGuiFontEx(kSumatraTxtFont, DpiScale(kSumatraTxtFontSize), true, false);
 
     PlatformFont* fontLeftTxt = GetUserGuiFont(Str(kLeftTextFont), DpiScale(kLeftTextFontSize));
     PlatformFont* fontRightTxt = GetUserGuiFont(Str(kRightTextFont), DpiScale(kRightTextFontSize));
@@ -588,7 +587,7 @@ void AboutCtrl::UpdateLayout(Rect clientRc) {
 
 // Version, OS, WebView2, memory and similar facts for a bug report.
 static void AppendBugReportInfo(str::Builder& s) {
-    s.Append(fmt("%s %s\n", StrL(kAppName), GetAppVersionTemp()));
+    s.Append(fmt("%s %s\n", StrL(kAppDisplayName), GetAppVersionTemp()));
     s.Append(fmt("Built on: %s %s\n", StrL(__DATE__), StrL(__TIME__)));
     if (gitCommidId) {
         s.Append(fmt("Git: %s\n", gitCommidId));
@@ -1192,11 +1191,11 @@ static int HomePageIconSize() {
 constexpr int kThumbsMiddleMargin = 32;
 // draw a gray separator line between list-view rows
 static bool gShowListSeparatorLine = false;
-constexpr int kSearchEditDy = 28;
+constexpr int kSearchEditDy = 36;
 constexpr int kSearchThumbnailsGapY = 12;
 
 static PlatformFont* HomePageFont(int size) {
-    return GetUserGuiFont(StrL("MS Shell Dlg"), DpiScale(size));
+    return GetUserGuiFont(gSettings->uIFontName, DpiScale(size));
 }
 
 static void HomeSelectFromSearchReturnCol(MainWindow* win);
@@ -1295,7 +1294,7 @@ static void EnsureHomeSearchCreated(MainWindow* win) {
         return;
     }
     HWND parent = win->hwndCanvas;
-    PlatformFont* font = HomePageFont(14);
+    PlatformFont* font = HomePageFont(16);
 
     Edit::CreateArgs args;
     args.parent = parent;
@@ -1633,7 +1632,7 @@ static void ApplyHomeLayoutCache(HomePageLayout& l, int scrollY) {
     l.highlighted = c.highlighted;
 
     PlatformFont* hdrFont = HomePageFont(24);
-    PlatformFont* fontText = HomePageFont(14);
+    PlatformFont* fontText = HomePageFont(16);
 
     Str txt = Tr("Recently Opened");
     if (gSettings->homePageSortByFrequentlyRead) {
@@ -1647,13 +1646,13 @@ static void ApplyHomeLayoutCache(HomePageLayout& l, int scrollY) {
     hdr->SetBounds(c.rcFreqRead);
     l.freqRead = hdr;
 
-    TempStr openTxt = str::DupTemp(Tr("&Open..."));
+    TempStr openTxt = str::DupTemp(str::Eq(gSettings->uiLanguage, StrL("kr")) ? StrL("문서 열기") : Tr("&Open..."));
     str::RemoveCharsInPlace(openTxt, StrL("&"));
     VirtText* openDoc = chrome->openDoc->text;
     openDoc->SetText(openTxt);
     openDoc->font = fontText;
     openDoc->isRtl = isRtl;
-    openDoc->withUnderline = true;
+    openDoc->withUnderline = false;
     openDoc->SetBounds(c.rcOpenDoc);
     l.openDoc = openDoc;
 }
@@ -1692,7 +1691,7 @@ static void LayoutHomePage(HomePageLayout& l) {
     }
 
     bool isRtl = IsUIRtl();
-    PlatformFont* fontText = HomePageFont(14);
+    PlatformFont* fontText = HomePageFont(16);
 
     // --- Pre-compute thumbnail grid x offset so header can align with it ---
     // use unfiltered count so layout stays stable when search filters results
@@ -1728,16 +1727,16 @@ static void LayoutHomePage(HomePageLayout& l) {
 
     // [command palette] SumatraPDF [keyboard shortcuts], centered like the old
     // title. The HBox in logoRow sizes the three virt controls.
-    chrome->logo->font = GetUserGuiFont(kSumatraTxtFont, DpiScale(kSumatraTxtFontSize));
+    chrome->logo->font = GetUserGuiFontEx(kSumatraTxtFont, DpiScale(kSumatraTxtFontSize), true, false);
     Size logoRowSize = chrome->logoRow->GetIdealSize();
-    int logoY = DpiScale(8);
-    int logoX = thumbsStartX + ((thumbsContentWidth - logoRowSize.dx) / 2);
+    int logoY = DpiScale(24);
+    int logoX = rc.x + ((rc.dx - logoRowSize.dx) / 2);
     if (logoX < DpiScale(kInnerPadding)) {
         logoX = DpiScale(kInnerPadding);
     }
     l.rcLogo = {logoX, logoY, logoRowSize.dx, logoRowSize.dy};
 
-    int hdrY = logoY + logoRowSize.dy + DpiScale(8);
+    int hdrY = logoY + logoRowSize.dy + DpiScale(48);
     int iconGap = DpiScale(4);
     int rowDy = std::max(rcIconView.dy, borderDy);
     // every row item (link, search box, view icons) is centered on the row's
@@ -1749,13 +1748,13 @@ static void LayoutHomePage(HomePageLayout& l) {
     Rect rcIconOpen(0, 0, 0, 0);
     rcIconOpen.dx = rcIconOpen.dy = HomePageIconSize();
 
-    TempStr openTxt = str::DupTemp(Tr("&Open..."));
+    TempStr openTxt = str::DupTemp(str::Eq(gSettings->uiLanguage, StrL("kr")) ? StrL("문서 열기") : Tr("&Open..."));
     str::RemoveCharsInPlace(openTxt, StrL("&"));
     VirtText* openDoc = chrome->openDoc->text;
     openDoc->SetText(openTxt);
     openDoc->font = fontText;
     openDoc->isRtl = isRtl;
-    openDoc->withUnderline = true;
+    openDoc->withUnderline = false;
     Size txtSize = openDoc->GetIdealSize(true);
     int openGroupDx = rcIconOpen.dx + 3 + txtSize.dx;
 
@@ -1795,7 +1794,7 @@ static void LayoutHomePage(HomePageLayout& l) {
 
     // --- Step 2: calculate tip area at the bottom (before thumbnails) ---
     int tipHeight = 0;
-    PlatformFont* fontTip = HomePageFont(16);
+    PlatformFont* fontTip = HomePageFont(14);
     HomeTipCtrl* tipCtrl = EnsureHomeChrome(l.win)->tip;
     tipCtrl->SetTipLine(SelectedTipLine(), fontTip);
     VirtRichText* tip = tipCtrl->rich;
@@ -2194,6 +2193,10 @@ static void DrawHomeThumbnail(Gfx* gfx, ThumbnailLayout& thumb, const StrVec& fi
                               PlatformFont* fontText, Color backgroundColor, bool isRtl) {
     FileState* fs = thumb.fs;
     const Rect& page = thumb.rcPage;
+    Rect shadow = page;
+    shadow.Offset(DpiScale(2), DpiScale(3));
+    gfx->FillRoundedRect(shadow, DpiScale(8), ThemeWorkspaceColors().edge, kColorTransparent);
+    gfx->FillRoundedRect(page, DpiScale(8), ThemeWorkspaceColors().panel, kColorTransparent);
     // disk load only first time; stays on fs->thumbnail afterwards
     Pixmap* thumbImg = LoadThumbnail(fs);
     if (thumbImg) {
@@ -2204,7 +2207,7 @@ static void DrawHomeThumbnail(Gfx* gfx, ThumbnailLayout& thumb, const StrVec& fi
         gfx->DrawPixmap(thumbImg, page);
         gfx->PopClip();
     }
-    DrawHomeRoundedOutline(gfx, page, 10, ThemeWindowTextColor(), kThumbsBorderDx);
+    DrawHomeRoundedOutline(gfx, page, 10, ThemeWorkspaceColors().edge, kThumbsBorderDx);
 
     if (gSettings && gSettings->showHomePageReadingProgress) {
         TempStr progress = FormatFileStateProgressTemp(fs);
@@ -2242,15 +2245,15 @@ static void DrawHomeThumbnail(Gfx* gfx, ThumbnailLayout& thumb, const StrVec& fi
 // GDI+ so the disc edge is smooth; nothing is painted outside it, so the page
 // background shows through.
 static void DrawHomeCircleButton(Gfx* gfx, Rect r, Pixmap* icon, Str glyph) {
-    gfx->FillEllipse(r, kColWhite);
+    gfx->FillEllipse(r, ThemeWorkspaceColors().panel);
     if (icon) {
         int x = r.x + ((r.dx - icon->width) / 2);
         int y = r.y + ((r.dy - icon->height) / 2);
         gfx->DrawPixmap(icon, {x, y, icon->width, icon->height});
         return;
     }
-    PlatformFont* font = HomePageFont(14);
-    gfx->DrawText(glyph, r, gfxTextCenter | gfxTextVCenter, font, kColBlack);
+    PlatformFont* font = HomePageFont(16);
+    gfx->DrawText(glyph, r, gfxTextCenter | gfxTextVCenter, font, ThemeWorkspaceColors().text);
 }
 
 // Slack so the first/last row's rounded outline isn't cut by rcThumbsArea.
@@ -2399,6 +2402,8 @@ void HomeOpenDocCtrl::Paint(VirtPaintCtx& ctx) {
     if (!pixmap) {
         return;
     }
+    auto c = ThemeWorkspaceColors();
+    ctx.gfx->FillRoundedRect(ctx.bounds, DpiScale(8), HasFlag(vwfHovered) ? c.soft : c.panel, c.edge);
     Rect r = {ctx.bounds.x + rcIconLocal.x, ctx.bounds.y + rcIconLocal.y, pixmap->width, pixmap->height};
     ctx.gfx->DrawPixmap(pixmap, r);
 }
@@ -2456,9 +2461,8 @@ HomeSearchBorderCtrl::HomeSearchBorderCtrl() {
 // border and fill around the search edit; the edit HWND sits inside, so only
 // the 1px frame and the padding around it are actually visible
 void HomeSearchBorderCtrl::Paint(VirtPaintCtx& ctx) {
-    Color bgCol = ThemeControlBackgroundColor();
-    ctx.gfx->FillRect(ctx.bounds, bgCol);
-    ctx.gfx->DrawRect(ctx.bounds, AccentColor(bgCol, 40));
+    auto c = ThemeWorkspaceColors();
+    ctx.gfx->FillRoundedRect(ctx.bounds, DpiScale(8), c.panel, c.edge);
 }
 
 //--- tip links
@@ -2490,7 +2494,7 @@ void HomeTipCtrl::SetTipLine(Str line, PlatformFont* font) {
 
 // the band's background; the markup (VirtRichText child) paints over it
 void HomeTipCtrl::Paint(VirtPaintCtx& ctx) {
-    ctx.gfx->FillRect(ctx.bounds, ThemeControlBackgroundColor());
+    ctx.gfx->FillRoundedRect(ctx.bounds, DpiScale(8), ThemeWorkspaceColors().panel, kColorTransparent);
 }
 
 // rcTip is the whole band (its background), rcText where the markup goes
@@ -2622,7 +2626,7 @@ void HomeEntryCtrl::Paint(VirtPaintCtx& ctx) {
     ThumbnailLayout* t = &cache.thumbs[idx];
     Gfx* gfx = ctx.gfx;
     bool isRtl = IsUIRtl();
-    PlatformFont* fontText = HomePageFont(14);
+    PlatformFont* fontText = HomePageFont(16);
     Color backgroundColor = ThemeMainWindowBackgroundColor();
     // no selection chrome while typing in the search box
     bool isSelected = (idx == win->homePageSelIdx) && !HomeSearchHasFocus(win);
@@ -3110,7 +3114,7 @@ static void HomePageSyncChrome(HomePageLayout& l) {
 
     // font also set here so the cached-layout path (ApplyHomeLayoutCache)
     // repaints the logo without a full relayout
-    chrome->logo->font = GetUserGuiFont(kSumatraTxtFont, DpiScale(kSumatraTxtFontSize));
+    chrome->logo->font = GetUserGuiFontEx(kSumatraTxtFont, DpiScale(kSumatraTxtFontSize), true, false);
     int iconSz = DpiScale(16);
     chrome->paletteBtn->pixmap = GetCachedPixmapForSvg(Str(gIconCommandPalette), iconSz, iconSz, kColBlack, kColWhite);
     chrome->logoRow->SetBounds(l.rcLogo);
@@ -3142,8 +3146,28 @@ static void DrawHomePageLayout(HomePageLayout& l) {
     auto* win = l.win;
 
     gfx->FillRect(l.rc, ThemeMainWindowBackgroundColor());
+    bool korean = str::Eq(gSettings->uiLanguage, StrL("kr"));
+    Str welcome = korean ? StrL("PDF에서 나만의 문제지까지") : StrL("From PDF to your own worksheets");
+    Rect subtitle = {l.rc.x, l.rcLogo.Bottom() + DpiScale(2), l.rc.dx, DpiScale(28)};
+    gfx->DrawText(welcome, subtitle, gfxTextCenter | gfxTextVCenter, HomePageFont(16), ThemeWorkspaceColors().muted);
 
     int nThumbs = len(l.thumbnails);
+    if (nThumbs == 0 && len(HomeSearchQueryTemp(win)) == 0) {
+        auto c = ThemeWorkspaceColors();
+        int width = std::min(DpiScale(520), l.rc.dx - DpiScale(48));
+        int height = DpiScale(164);
+        int top = l.rcSearchBorder.Bottom() + DpiScale(64);
+        if (width > 0 && top + height < l.rcTip.y) {
+            Rect card = {(l.rc.dx - width) / 2, top, width, height};
+            gfx->FillRoundedRect(card, DpiScale(16), c.panel, c.edge);
+            Rect title = {card.x, card.y + DpiScale(32), card.dx, DpiScale(32)};
+            gfx->DrawText(korean ? StrL("첫 자료를 열어보세요") : StrL("Open your first document"), title,
+                          gfxTextCenter | gfxTextVCenter, HomePageFont(22), c.text);
+            Rect help = {card.x + DpiScale(16), title.Bottom() + DpiScale(14), card.dx - DpiScale(32), DpiScale(28)};
+            gfx->DrawText(korean ? StrL("문서 열기 · Ctrl + O") : StrL("Open a document · Ctrl + O"), help,
+                          gfxTextCenter | gfxTextVCenter, HomePageFont(16), c.muted);
+        }
+    }
     // keep the keyboard selection inside the (possibly filtered) list
     if (win->homePageSelIdx >= nThumbs) {
         win->homePageSelIdx = nThumbs - 1;
@@ -3277,6 +3301,7 @@ void DrawHomePage(MainWindow* win, Gfx* gfx) {
     l.rc = c.canvasRc;
     l.rcThumbsArea = c.rcThumbsArea;
     l.rcSearchBorder = c.rcSearchBorder;
+    l.rcLogo = c.rcLogo;
     l.rcTip = c.rcTip;
     l.hasTip = c.hasTip;
     l.thumbnails = c.thumbs;

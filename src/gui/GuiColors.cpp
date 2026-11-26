@@ -121,6 +121,12 @@ void GuiSetDefaultColorsFromSystem() {
 
     gColsTab[kColTabText] = winText;
     gColsTab[kColTabBg] = ctlBg;
+    gColsTab[kColTabInactiveBg] = AccentColor(ctlBg, 25);
+    gColsTab[kColTabStripBg] = ctlBg;
+    gColsTab[kColTabHoverBg] = AccentColor(ctlBg, 15);
+    gColsTab[kColTabMutedText] = ctlText;
+    gColsTab[kColTabSelectedText] = winText;
+    gColsTab[kColTabAccent] = GetSysColor(COLOR_HIGHLIGHT);
 
     // a custom top-level window's own surface, like the OS paints a window's
     gColsWin[kColWinText] = winText;

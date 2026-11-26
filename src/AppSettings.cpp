@@ -704,6 +704,7 @@ bool LoadSettings() {
         DWORD count = 0;
         if (data) {
             uiFontResource = AddFontMemResourceEx(data, (DWORD)size, nullptr, &count);
+            RegisterGuiFont(Str((char*)data, size));
             logf("Pretendard embedded font: %d faces loaded\n", (int)count);
             free(data);
         }

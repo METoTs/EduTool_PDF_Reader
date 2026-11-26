@@ -56,6 +56,7 @@ bool PlatformFontCreateNative(PlatformFont*);
 void PlatformFontDestroyNative(PlatformFont*);
 void PlatformFontShutdownNative();
 void PlatformFontShutdown();
+void RegisterGuiFont(Str data);
 
 // maxDx < 0 means "as wide as it needs to be" (no wrapping)
 Size PlatformFontMeasureText(PlatformFont*, Str s, int maxDx = -1);

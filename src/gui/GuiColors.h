@@ -125,10 +125,15 @@ extern Color gColsRichText[kColRichCount];
 //--- TabsCtrl / TabCtrl
 enum {
     kColTabText,
-    // the active tab and the strip behind the tabs
+    // the active tab
     kColTabBg,
-    // the inactive tab; its hovered shade is derived from it
+    // the inactive tab
     kColTabInactiveBg,
+    kColTabStripBg,
+    kColTabHoverBg,
+    kColTabMutedText,
+    kColTabSelectedText,
+    kColTabAccent,
     kColTabCount,
 };
 extern Color gColsTab[kColTabCount];

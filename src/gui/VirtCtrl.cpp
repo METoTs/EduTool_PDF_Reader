@@ -2703,9 +2703,14 @@ Color VirtButton::TextColor(Color bg) const {
 void VirtButton::Paint(VirtPaintCtx& ctx) {
     bool isEnabled = HasFlag(vwfEnabled);
     Color bg = GetColor((isEnabled && HasFlag(vwfHovered)) ? kColBtnBgHover : kColBtnBg);
-    ctx.gfx->FillRect(ctx.bounds, bg);
+
     Color borderCol = GetColor(kColBtnBorder);
-    if (!ColorSkipsPaint(borderCol)) {
+    if (cornerRadius > 0) {
+        ctx.gfx->FillRoundedRect(ctx.bounds, DpiScale(cornerRadius), bg, borderCol);
+    } else {
+        ctx.gfx->FillRect(ctx.bounds, bg);
+    }
+    if (cornerRadius == 0 && !ColorSkipsPaint(borderCol)) {
         Rect b = ctx.bounds;
         ctx.gfx->FillRect({b.x, b.y, b.dx, 1}, borderCol);
         ctx.gfx->FillRect({b.x, b.Bottom() - 1, b.dx, 1}, borderCol);
@@ -2812,12 +2817,12 @@ void VirtIconButton::Paint(VirtPaintCtx& ctx) {
     // a disabled button's last checked state is leftover (e.g. Fit Single Page
     // after switching to the home page); don't paint it as selected
     if (isSelected && enabled && bgSel != kColorUnset) {
-        ctx.gfx->FillRect(action, bgSel);
+        ctx.gfx->FillRoundedRect(action, DpiScale(cornerRadius), bgSel);
     }
     Color bgHover = GetColor(kColIconBtnBgHover);
     if (enabled && HasFlag(vwfHovered) && bgHover != kColorUnset) {
         Rect hi = (dropDx > 0 && hoverOnDropdown) ? drop : action;
-        ctx.gfx->FillRect(hi, bgHover);
+        ctx.gfx->FillRoundedRect(hi, DpiScale(cornerRadius), bgHover);
     }
     Pixmap* px = (!enabled && pixmapDisabled) ? pixmapDisabled : pixmap;
     Rect r = ctx.content;

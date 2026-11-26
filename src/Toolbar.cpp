@@ -155,28 +155,20 @@ constexpr int kMaxCustomButtons = 127;
 static ToolbarButtonInfo gCustomButtons[kMaxCustomButtons + 1];
 static int gCustomButtonsCount = 0;
 
-// Light theme ControlBackgroundColor is white, which is what the old themed
-// rebar/toolbar painted. Other themes use their control background.
 static Color TbBgColor() {
-    return ThemeControlBackgroundColor();
+    return ThemeWorkspaceColors().panel;
 }
 
 Color TbTextColor() {
-    if (IsCurrentThemeDefault() && !ThemeColorizeControls()) {
-        return SysControlTextColor();
-    }
-    return ThemeWindowTextColor();
+    return ThemeWorkspaceColors().text;
 }
 
 static Color TbDisabledColor() {
-    if (IsCurrentThemeDefault() && !ThemeColorizeControls()) {
-        return SysDisabledTextColor();
-    }
-    return ThemeWindowTextDisabledColor();
+    return ThemeUsesHighContrastColors() ? SysDisabledTextColor() : ThemeWorkspaceColors().muted;
 }
 
 static Color TbHoverColor() {
-    return ThemeHotBackgroundColor();
+    return ThemeWorkspaceColors().soft;
 }
 
 // A ground a shade off the normal one, for telling two areas of a drop-down
@@ -187,11 +179,11 @@ static Color TbSubtleBgColor() {
 }
 
 static Color TbSelectedColor() {
-    return AccentColor(TbBgColor(), 28);
+    return ThemeWorkspaceColors().soft;
 }
 
 static Color TbEdgeColor() {
-    return ThemeEdgeColor();
+    return ThemeWorkspaceColors().edge;
 }
 
 // Old Win32 toolbar: TBMETRICS.cyPad defaults to 6, then we added DpiScale(2).
@@ -1273,6 +1265,7 @@ static void ApplyToolbarItemColors(VirtCtrl* w) {
     Color hover = TbHoverColor();
     Color sel = TbSelectedColor();
     if (auto* ib = AsVirtIconButton(w)) {
+        ib->cornerRadius = kWorkspaceRadius;
         ib->SetColor(kColIconBtnBgHover, hover);
         ib->SetColor(kColIconBtnBgSelected, sel);
         ib->SetColor(kColIconBtnChevron, TbTextColor());
@@ -1280,10 +1273,11 @@ static void ApplyToolbarItemColors(VirtCtrl* w) {
         return;
     }
     if (auto* b = AsVirtButton(w)) {
+        b->cornerRadius = kWorkspaceRadius;
         bool sheetButton = w->id == CmdCaptureProblem || w->id == CmdProblemSheet ||
                            w->id == CmdOriginalDocumentColors || w->id == CmdTogglePretendard;
         b->SetColor(kColBtnBg, sheetButton ? sel : kColorTransparent);
-        b->SetColor(kColBtnBorder, sheetButton ? TbTextColor() : kColorTransparent);
+        b->SetColor(kColBtnBorder, kColorTransparent);
         b->SetColor(kColBtnBgHover, hover);
         b->SetColor(kColBtnText, TbTextColor());
         b->SetColor(kColBtnTextDisabled, TbDisabledColor());
@@ -1345,13 +1339,13 @@ static void RefreshToolbarIcons(MainWindow* win) {
         tb->pageTotal->SetColor(kColText, TbTextColor());
     }
     if (win->pageEdit) {
-        win->pageEdit->SetColors(TbTextColor(), ThemeWindowControlBackgroundColor());
+        win->pageEdit->SetColors(TbTextColor(), TbBgColor());
     }
     if (tb->chapterTotal) {
         tb->chapterTotal->SetColor(kColText, TbTextColor());
     }
     if (win->chapterEdit) {
-        win->chapterEdit->SetColors(TbTextColor(), ThemeWindowControlBackgroundColor());
+        win->chapterEdit->SetColors(TbTextColor(), TbBgColor());
     }
 }
 
@@ -3650,7 +3644,7 @@ static Edit* ToolbarCreateLocationEdit(MainWindow* win, PlatformFont* font, int 
     args.marginLeft = PageEditPadL();
     args.marginRight = PageEditPadR();
     auto* e = new Edit();
-    e->SetColors(TbTextColor(), ThemeWindowControlBackgroundColor());
+    e->SetColors(TbTextColor(), TbBgColor());
     e->Create(args);
     // the toolbar tree arranges itself right-to-left (HBox.rtl), so its bounds
     // are offsets from the physical left; don't let the RTL host mirror them
@@ -3695,12 +3689,9 @@ static bool OnCtlColor(MainWindow* win, VirtHostNativeMsg* ev) {
     }
     HDC hdc = (HDC)ev->wp;
     SetTextColor(hdc, TbTextColor());
-    SetBkColor(hdc, ThemeWindowControlBackgroundColor());
-    if (IsCurrentThemeDefault() && !ThemeColorizeControls() && !ThemeUsesHighContrastColors()) {
-        ev->res = (LRESULT)GetStockObject(WHITE_BRUSH);
-    } else {
-        ev->res = (LRESULT)win->brControlBgColor;
-    }
+    SetBkColor(hdc, TbBgColor());
+    SetDCBrushColor(hdc, TbBgColor());
+    ev->res = (LRESULT)GetStockObject(DC_BRUSH);
     return true;
 }
 

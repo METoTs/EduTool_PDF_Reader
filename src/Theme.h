@@ -15,6 +15,19 @@ void UpdateThemeAfterHighContrastChange();
 bool ThemeUsesHighContrastColors();
 void CreateThemeCommands();
 
+struct WorkspaceColors {
+    Color background, panel, canvas, text, muted, edge, accent, soft, onAccent;
+};
+
+constexpr int kWorkspaceRadius = 8;
+constexpr int kWorkspaceControlHeight = 38;
+constexpr int kWorkspaceTabHeight = 40;
+constexpr int kWorkspaceTabInset = 4;
+constexpr int kWorkspaceTextPadding = 12;
+
+WorkspaceColors ThemeWorkspaceColors();
+void DrawWorkspacePaperShadow(HDC dc, Rect paper);
+
 Color ThemeDocumentColors(Color&);
 Color ThemePageRenderColors(Color&);
 Color ThemeMainWindowBackgroundColor();

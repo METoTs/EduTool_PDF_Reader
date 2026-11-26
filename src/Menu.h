@@ -17,8 +17,9 @@ void FreeAllMenuDrawInfos();
 void FreeMenuOwnerDrawInfo(MenuOwnerDrawInfo*);
 void MarkMenuOwnerDraw(HMENU, bool isMenuBar = false);
 void FreeMenuOwnerDrawInfoData(HMENU);
-void MenuCustomDrawMesureItem(HWND, MEASUREITEMSTRUCT*);
-void MenuCustomDrawItem(HWND, DRAWITEMSTRUCT*);
+bool MenuCustomDrawMesureItem(HWND, MEASUREITEMSTRUCT*);
+bool MenuCustomDrawItem(HWND, DRAWITEMSTRUCT*);
+LRESULT MenuChar(HMENU, WCHAR);
 
 HMENU BuildMenuFromDef(MenuDef* menuDefs, HMENU menu, BuildMenuCtx* ctx);
 void RemoveBadMenuSeparators(HMENU menu);

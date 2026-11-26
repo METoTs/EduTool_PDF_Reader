@@ -3903,6 +3903,9 @@ static bool DrawDocument(MainWindow* win, HDC hdc, Rect rcArea) {
             } else {
                 Rect r = pi->pageOnScreen;
                 auto presMode = win->presentation;
+                if (UsePaperWorkspace(win)) {
+                    DrawWorkspacePaperShadow(hdc, r);
+                }
                 PaintPageFrameAndShadow(hdc, bounds, r, presMode, colPlaceholder);
             }
         }

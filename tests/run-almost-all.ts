@@ -358,6 +358,7 @@ export const tests: NamedTest[] = [
   // first: it drives the home page, whose thumbnail selection follows the
   // mouse, so it is the one test that cares what the machine was doing before
   ["issue-5978", issue5978],
+  ["issue-1699", issue1699],
   ["problem-sheet", problemSheet],
   ["issue-2799", issue2799],
   ["ink-thickness", inkThickness],
@@ -531,7 +532,6 @@ export const tests: NamedTest[] = [
   ["security-ghsa-jf4v-rw66-j4w2", ghsaJf4vRw66J4w2],
   ["issue-5317", issue5317],
   ["issue-5694", issue5694],
-  ["issue-1699", issue1699],
   ["issue-2155", issue2155],
   ["issue-2254", issue2254],
   ["issue-1846", issue1846],

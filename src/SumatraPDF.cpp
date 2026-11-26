@@ -3287,7 +3287,7 @@ static void UpdateToolbarSidebarText(MainWindow* win) {
 }
 
 static Color DwmFrameBorderColorForCurrentTheme() {
-    return IsCurrentThemeDefault() ? (Color)DWMWA_COLOR_DEFAULT : ThemeControlBackgroundColor();
+    return ThemeWorkspaceColors().edge;
 }
 
 // Win11 DWM attributes; ignored (HRESULT failure) on older Windows.
@@ -7651,7 +7651,7 @@ static void SyncCaptionLayout(MainWindow* win) {
     bool isRtl = IsUIRtl();
     bool needPad = !maximized && !twoRow;
     int tabHeight = GetTabbarHeight(win->hwndFrame);
-    int pad = needPad ? kCaptionTopPadding : 0;
+    int pad = needPad ? DpiScale(kWorkspaceTabInset) : 0;
     int menuBarDy = twoRow ? GetMenuBarRebarHeight(win) : 0;
     bool hasFileTabs = WinHasFileTabs(win);
 
@@ -7684,7 +7684,7 @@ static void SyncCaptionLayout(MainWindow* win) {
     SetVis(win->capRow2Lead, twoRow && hasFileTabs && isRtl);
     SetVis(win->capRow2Trail, twoRow && hasFileTabs);
 
-    win->capGap->dx = kTabsButtonGapX;
+    win->capGap->dx = DpiScale(kTabsButtonGapX);
     win->capTabsRow1->dy = tabHeight + 2;
     win->capTabsRow2->dy = tabHeight;
 
@@ -14335,6 +14335,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
     if (!bi->visible) {
         return;
     }
+    WorkspaceColors colors = ThemeWorkspaceColors();
     Rect rButton = bi->rect;
     Rect rc = rButton;
 
@@ -14355,7 +14356,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
     gfx.SetSmoothingMode(Gdiplus::SmoothingModeNone);
 
     if (isSysButton) {
-        Color bgc = ThemeControlBackgroundColor();
+        Color bgc = colors.panel;
         SolidBrush bgBrNormal(GdiRgbFromColor(bgc));
         gfx.FillRectangle(&bgBrNormal, rButton.x, rButton.y, rButton.dx, rButton.dy);
 
@@ -14369,7 +14370,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
             if (isClose) {
                 bgCol = isPushed ? Gdiplus::Color(200, 196, 43, 28) : Gdiplus::Color(255, 196, 43, 28);
             } else {
-                Color hotBg = isPushed ? AccentColor(bgc, 40) : AccentColor(bgc, 20);
+                Color hotBg = isPushed && !ThemeUsesHighContrastColors() ? AccentColor(colors.soft, 10) : colors.soft;
                 bgCol = GdiRgbFromColor(hotBg);
             }
             SolidBrush bgBr(bgCol);
@@ -14392,11 +14393,13 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
 
         Color iconCol;
         if (isInactive) {
-            iconCol = MkRgb(153, 153, 153);
+            iconCol = colors.muted;
         } else if (isClose && (isHot || isPushed)) {
             iconCol = kColWhite;
+        } else if (ThemeUsesHighContrastColors() && (isHot || isPushed)) {
+            iconCol = colors.onAccent;
         } else {
-            iconCol = ThemeWindowTextColor();
+            iconCol = colors.text;
         }
 
         // Windows 11 style caption glyphs (Segoe Fluent Icons outlines)
@@ -14415,38 +14418,31 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
         int iconPx = DpiScale(kCaptionGlyphDip);
         DrawCaptionSysButtonGlyph(hdc, kind, rc, iconCol, iconPx);
     } else if (button == CB_MENU) {
-        SolidBrush bgBrMenu(GdiRgbFromColor(ThemeControlBackgroundColor()));
+        SolidBrush bgBrMenu(GdiRgbFromColor(colors.panel));
         gfx.FillRectangle(&bgBrMenu, rButton.x, rButton.y, rButton.dx, rButton.dy);
 
         if (win->isMenuOpen) {
             stateId = CBS_PUSHED;
         }
-        u8 buttonRGB = 1;
-        if (CBS_PUSHED == stateId) {
-            buttonRGB = 0;
-        } else if (CBS_HOT == stateId) {
-            buttonRGB = 255;
+        if (stateId == CBS_HOT || stateId == CBS_PUSHED) {
+            GfxHdc surface(hdc);
+            Rect hover = rButton;
+            hover.Inflate(-DpiScale(kWorkspaceTabInset), -DpiScale(kWorkspaceTabInset));
+            surface.FillRoundedRect(hover, DpiScale(kWorkspaceRadius), colors.soft);
         }
-
-        if (buttonRGB != 1) {
-            if (GetLightness(ThemeWindowTextColor()) > GetLightness(ThemeControlBackgroundColor())) {
-                buttonRGB ^= 0xff;
-            }
-            u8 buttonAlpha = u8((255 - abs((int)GetLightness(ThemeControlBackgroundColor()) - buttonRGB)) / 2);
-            SolidBrush br(Gdiplus::Color(buttonAlpha, buttonRGB, buttonRGB, buttonRGB));
-            gfx.FillRectangle(&br, rc.x, rc.y, rc.dx, rc.dy);
-        }
-        Color c = ThemeWindowTextColor();
+        Color c = ThemeUsesHighContrastColors() && (stateId == CBS_HOT || stateId == CBS_PUSHED) ? colors.onAccent
+                                                                                                 : colors.text;
         u8 r, g, b;
         UnpackColor(c, r, g, b);
-        float width = floorf((float)rc.dy / 8.0f);
+        float width = (float)DpiScale(2);
         Pen p(Gdiplus::Color(r, g, b), width);
-        rc.Inflate(-(int)lroundf((float)rc.dx * 0.2f), -(int)lroundf((float)rc.dy * 0.3f));
+        int glyphSize = DpiScale(16);
+        rc = {rc.x + (rc.dx - glyphSize) / 2, rc.y + (rc.dy - glyphSize) / 2, glyphSize, glyphSize};
         for (int i = 0; i < 3; i++) {
             gfx.DrawLine(&p, rc.x, rc.y + (i * rc.dy / 2), rc.x + rc.dx, rc.y + (i * rc.dy / 2));
         }
     } else if (button == CB_SYSTEM_MENU) {
-        SolidBrush bgBrSys(GdiRgbFromColor(ThemeControlBackgroundColor()));
+        SolidBrush bgBrSys(GdiRgbFromColor(colors.panel));
         gfx.FillRectangle(&bgBrSys, rButton.x, rButton.y, rButton.dx, rButton.dy);
         int xIcon = DpiGetSystemMetrics(SM_CXSMICON);
         int yIcon = DpiGetSystemMetrics(SM_CYSMICON);
@@ -14482,7 +14478,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                 Point clientScreen = HwndClientToScreen(hwnd, Point(0, 0));
                 int clientX = clientScreen.x - wr.x;
                 int clientY = clientScreen.y - wr.y;
-                HBRUSH br = CreateSolidBrush(ThemeControlBackgroundColor());
+                HBRUSH br = CreateSolidBrush(ThemeWorkspaceColors().panel);
                 if (clientY > 0) {
                     RECT rc = {0, 0, wr.dx, clientY};
                     HdcFillRect(hdc, ToRect(rc), br);
@@ -14528,7 +14524,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                 SetLayout(memDC, 0);
             }
             {
-                HBRUSH brCap = CreateSolidBrush(ThemeControlBackgroundColor());
+                HBRUSH brCap = CreateSolidBrush(ThemeWorkspaceColors().panel);
                 RECT rcFill = ToRECT(captionArea);
                 HdcFillRect(memDC, ToRect(rcFill), brCap);
                 DeleteObject(brCap);
@@ -14546,7 +14542,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
             {
                 RECT rcCaption = ToRECT(captionArea);
                 ExcludeClipRect(hdc, rcCaption.left, rcCaption.top, rcCaption.right, rcCaption.bottom);
-                HBRUSH brBorder = CreateSolidBrush(ThemeControlBackgroundColor());
+                HBRUSH brBorder = CreateSolidBrush(ThemeWorkspaceColors().panel);
                 HdcFillRect(hdc, ToRect(ps.rcPaint), brBorder);
                 DeleteObject(brBorder);
             }
@@ -15029,7 +15025,7 @@ static LRESULT CALLBACK WndProcSumatraFrame(HWND hwnd, UINT msg, WPARAM wp, LPAR
             // apply dark mode to popup menu window
             DarkModeApplyToMenuWindow(FindWindow(kUndocumentedMenuClassName, nullptr));
             // TODO: should I just build the menu from scratch every time?
-            if (win) {
+            if (win && !HIWORD(lp)) {
                 UpdateAppMenu(win, (HMENU)wp);
             }
             break;
@@ -15043,16 +15039,17 @@ static LRESULT CALLBACK WndProcSumatraFrame(HWND hwnd, UINT msg, WPARAM wp, LPAR
         case WM_COMMAND:
             return FrameOnCommand(win, hwnd, msg, wp, lp);
 
+        case WM_MENUCHAR:
+            return MenuChar((HMENU)lp, LOWORD(wp));
+
         case WM_MEASUREITEM:
-            if (ThemeColorizeControls()) {
-                MenuCustomDrawMesureItem(hwnd, (MEASUREITEMSTRUCT*)lp);
+            if (MenuCustomDrawMesureItem(hwnd, (MEASUREITEMSTRUCT*)lp)) {
                 return TRUE;
             }
             break;
 
         case WM_DRAWITEM:
-            if (ThemeColorizeControls()) {
-                MenuCustomDrawItem(hwnd, (DRAWITEMSTRUCT*)lp);
+            if (MenuCustomDrawItem(hwnd, (DRAWITEMSTRUCT*)lp)) {
                 return TRUE;
             }
             break;

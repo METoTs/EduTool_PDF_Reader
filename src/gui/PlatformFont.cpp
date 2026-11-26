@@ -16,6 +16,22 @@ static PlatformFont gPlatformFonts;
 // needs a lock. It is not re-entrant, so nothing called while holding it may
 // ask for a font
 static Mutex gPlatformFontsMutex;
+static Gdiplus::PrivateFontCollection* gPrivateGuiFonts = nullptr;
+static Vec<Str> gPrivateGuiFontData;
+
+// GDI+ needs its own registration for the UI font embedded with the application.
+void RegisterGuiFont(Str data) {
+    AutoUnlockMutex lock(&gPlatformFontsMutex);
+    if (!gPrivateGuiFonts) {
+        gPrivateGuiFonts = new Gdiplus::PrivateFontCollection();
+    }
+    Str copy = str::Dup(data);
+    if (gPrivateGuiFonts->AddMemoryFont(copy.s, len(copy)) != Gdiplus::Ok) {
+        str::Free(copy);
+        return;
+    }
+    VecAppend(gPrivateGuiFontData, copy);
+}
 
 static int CalculateAverageCharWidth(PlatformFont* font) {
     Size size = PlatformFontMeasureText(font, StrL("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"));
@@ -281,6 +297,11 @@ static Font* GdiplusFontFromHfont(HFONT hf, float sizePt, PlatformFontStyle styl
         DeleteDC(dc);
     }
     Gdiplus::FontStyle gpStyle = ToGdiPlusFontStyle(style);
+    if (gPrivateGuiFonts) {
+        auto* privateFont = new Font(family, sizePt, gpStyle, Gdiplus::UnitPoint, gPrivateGuiFonts);
+        if (privateFont->GetLastStatus() == Ok) return privateFont;
+        delete privateFont;
+    }
     Font* font = new Font(family, sizePt, gpStyle);
     if (font->GetLastStatus() != Ok) {
         delete font;
@@ -323,7 +344,12 @@ void PlatformFontDestroyNative(PlatformFont* font) {
     }
 }
 
-void PlatformFontShutdownNative() {}
+void PlatformFontShutdownNative() {
+    delete gPrivateGuiFonts;
+    gPrivateGuiFonts = nullptr;
+    for (Str data : gPrivateGuiFontData) str::Free(data);
+    VecReset(gPrivateGuiFontData);
+}
 
 HFONT PlatformFont::GetHFont() {
     if (hfont) {
