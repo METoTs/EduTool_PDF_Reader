@@ -3,6 +3,7 @@
 
 struct MainWindow;
 
+bool CanCaptureProblem(MainWindow*);
 void StartProblemCapture(MainWindow*);
 void ShowProblemSheet(MainWindow*);
 void DestroyProblemSheet(MainWindow*);

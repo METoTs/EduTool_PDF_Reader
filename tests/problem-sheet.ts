@@ -20,6 +20,7 @@ import {
   isWindowEnabled,
   isWindowVisible,
   MK_LBUTTON,
+  MK_CONTROL,
   packCoords,
   postMessage,
   repaintWindow,
@@ -67,6 +68,18 @@ function button(parent: number, label: string): number {
   return result;
 }
 
+async function checkSelectionTools(sheet: number, count: number): Promise<void> {
+  await until(`selection tools for ${count} problems`, () => {
+    for (const name of ["세로 정렬", "가로 정렬", "작게 −", "크게 +", "삭제"]) {
+      const hwnd = button(sheet, name);
+      const shouldShow = count > 0;
+      if (!!hwnd !== shouldShow) return false;
+      if (hwnd && isWindowEnabled(hwnd) !== (name.includes("정렬") ? count >= 2 : true)) return false;
+    }
+    return !!button(sheet, "모두 선택");
+  });
+}
+
 async function click(parent: number, label: string): Promise<void> {
   const control = await until(label, () => button(parent, label));
   if (!isWindowEnabled(control)) throw new Error(`Disabled button: ${label}`);
@@ -83,7 +96,7 @@ function drag(hwnd: number, x1: number, y1: number, x2: number, y2: number): voi
   sendMessage(hwnd, WM_LBUTTONUP, 0, packCoords(x2, y2));
 }
 
-function checkWorkspace(frame: number, canvas: number, sheet: number): void {
+function checkWorkspaceBounds(frame: number, canvas: number, sheet: number): void {
   const source = getWindowRect(canvas),
     target = getWindowRect(sheet);
   if (!isWindowVisible(canvas) || !isWindowVisible(sheet) || source.right >= target.left) {
@@ -109,6 +122,23 @@ function checkWorkspace(frame: number, canvas: number, sheet: number): void {
   if (!isWindowEnabled(frame)) throw new Error("Workspace made the frame modal");
 }
 
+async function checkWorkspace(frame: number, canvas: number, sheet: number): Promise<void> {
+  let lastError: unknown;
+  try {
+    await until("workspace controls settled", () => {
+      try {
+        checkWorkspaceBounds(frame, canvas, sheet);
+        return true;
+      } catch (error) {
+        lastError = error;
+        return false;
+      }
+    });
+  } catch {
+    throw lastError;
+  }
+}
+
 function selectionBounds(sheet: number) {
   const p = captureWindowPixels(sheet)!;
   const origin = getWindowRect(sheet);
@@ -124,7 +154,7 @@ function selectionBounds(sheet: number) {
   for (let y = 110; y < p.h - 60; y++) {
     for (let x = 0; x < p.w; x++) {
       const i = (y * p.w + x) * 4;
-      if (Math.abs(p.data[i] - 222) > 4 || Math.abs(p.data[i + 1] - 88) > 4 || Math.abs(p.data[i + 2] - 105) > 4)
+      if (Math.abs(p.data[i] - 204) > 4 || Math.abs(p.data[i + 1] - 98) > 4 || Math.abs(p.data[i + 2] - 119) > 4)
         continue;
       if (
         controls.some(
@@ -259,16 +289,30 @@ function dialogFor(pid: number, title: string): number {
   return result;
 }
 
-async function projectFile(sheet: number, pid: number, action: "save" | "open", path: string) {
-  const label = action === "save" ? "프로젝트 저장" : "불러오기";
+async function projectFile(
+  sheet: number,
+  pid: number,
+  action: "save" | "open",
+  path: string,
+  label = action === "save" ? "프로젝트 저장" : "불러오기",
+  title = action === "save" ? "문제지 프로젝트 저장" : "문제지 프로젝트 열기",
+) {
   const control = await until(`${label} button ready`, () => {
     const hwnd = button(getParentWindow(sheet), label);
     return hwnd && isWindowEnabled(hwnd) ? hwnd : 0;
   });
   postMessage(control, BM_CLICK, 0, 0);
-  const dialog = await until(label, () =>
-    dialogFor(pid, action === "save" ? "문제지 프로젝트 저장" : "문제지 프로젝트 열기"),
-  );
+  if (label === "PDF 내보내기") await selectSheetPages(pid);
+  await fillPathDialog(pid, title, path, action);
+}
+
+async function selectSheetPages(pid: number) {
+  const picker = await until("A4 page picker", () => dialogFor(pid, "저장할 문제지 선택"));
+  postMessage(button(picker, "다음"), BM_CLICK, 0, 0);
+}
+
+async function fillPathDialog(pid: number, title: string, path: string, action: "save" | "open") {
+  const dialog = await until(title, () => dialogFor(pid, title));
   const edit = await until("project filename input", () => {
     let found = 0;
     enumChildWindows(dialog, (hwnd) => {
@@ -298,7 +342,7 @@ async function projectFile(sheet: number, pid: number, action: "save" | "open", 
 }
 
 async function messageAnswer(pid: number, id: DialogAnswer) {
-  const dialog = await until("project message", () => dialogFor(pid, "EduTool_PDF"));
+  const dialog = await until("project message", () => dialogFor(pid, "EduTool"));
   const answer = await until(`message button ${id}`, () => {
     let found = 0;
     enumChildWindows(dialog, (hwnd) => {
@@ -345,6 +389,7 @@ async function checkProject(sheet: number, pid: number, dir: string): Promise<Bu
   await click(sheet, "모두 선택");
   await click(sheet, "삭제");
   await until("captures deleted", () => getWindowText(sheet).includes("캡처 1") && getWindowText(sheet).endsWith("*"));
+  await checkSelectionTools(sheet, 0);
   const changedTitle = getWindowText(sheet);
   await projectFile(sheet, pid, "open", path);
   await messageAnswer(pid, DialogAnswer.Cancel);
@@ -355,6 +400,7 @@ async function checkProject(sheet: number, pid: number, dir: string): Promise<Bu
   await messageAnswer(pid, DialogAnswer.Discard);
   await until("project restored", () => getWindowText(sheet).includes("캡처 3") && !getWindowText(sheet).endsWith("*"));
   await until("restored capture positions and colors", () => aligned(sheet, "horizontal"));
+  await checkSelectionTools(sheet, 0);
 
   const invalid: Buffer[] = [original.subarray(0, 8), original.subarray(0, original.length - 1)];
   for (const [at, value] of [
@@ -384,10 +430,188 @@ async function checkProject(sheet: number, pid: number, dir: string): Promise<Bu
     }
   }
   const copy = join(dir, "roundtrip.edusheet");
-  await projectFile(sheet, pid, "save", copy);
+  await projectFile(sheet, pid, "save", copy, "다른 이름으로 저장");
   if (!(await savedProject(sheet, copy)).equals(original))
     throw new Error("Project roundtrip changed captures or geometry");
   return original;
+}
+
+async function checkSheetEditing(sheet: number, pid: number, dir: string) {
+  const wp = getParentWindow(sheet);
+  const control = (parent: number, id: number) => {
+    let found = 0;
+    enumChildWindows(parent, (h) => {
+      if (getWindowLong(h, GWL_ID) === id) found = h;
+      return !found;
+    });
+    return found;
+  };
+  async function editWords(value: string, kind: number, expected?: string) {
+    postMessage(button(sheet, "글·번호 편집"), BM_CLICK, 0, 0);
+    const dialog = await until("text editor", () => dialogFor(pid, "A4 글·번호 편집"));
+    const contents = control(dialog, 1109);
+    if (expected && getControlText(contents) !== expected) throw new Error("Editable text was lost");
+    sendMessage(control(dialog, 1108), 0x014e, kind, 0);
+    sendMessage(control(dialog, 1111), 0x014e, 2, 0);
+    typeControlText(control(dialog, 1110), "28");
+    typeControlText(contents, value);
+    postMessage(control(dialog, 1), BM_CLICK, 0, 0);
+    await until("text applied", () => !isWindowVisible(dialog));
+  }
+  await editWords("첫 번째 수업", 0);
+  await editWords("둘째 수업", 0, "첫 번째 수업");
+  await click(sheet, "다음");
+  await editWords("2번", 2);
+  await click(sheet, "이전");
+  const textProject = join(dir, "글과 번호.edusheet");
+  await projectFile(sheet, pid, "save", textProject, "다른 이름으로 저장");
+  const v2 = await savedProject(sheet, textProject);
+  if (v2.readUInt32LE(12) !== 2 || !v2.includes(Buffer.from("둘째 수업")) || !v2.includes(Buffer.from("2번")))
+    throw new Error("Missing text metadata");
+  await projectFile(sheet, pid, "open", textProject);
+  await until("text project restored", () => getWindowText(sheet).includes("캡처 3 · 글 2"));
+  const pdf = join(dir, "글 출력.pdf");
+  await projectFile(sheet, pid, "save", pdf, "PDF 내보내기", "A4 문제지 PDF 저장");
+  await until("text PDF", () => existsSync(pdf));
+  const ppm = join(dir, "sheet-text-%d.ppm");
+  const render = Bun.spawnSync([EXE, "draw", "-r", "96", "-F", "ppm", "-o", ppm, pdf]);
+  if (render.exitCode !== 0) throw new Error("Text PDF render failed");
+  for (const page of [1, 2]) {
+    const data = readFileSync(ppm.replace("%d", String(page)));
+    const offset = data.indexOf("255\n") + 4;
+    let ink = 0;
+    for (let i = offset; i + 2 < data.length; i += 3)
+      if (data[i] === 33 && data[i + 1] === 160 && data[i + 2] === 85) ink++;
+    if (ink < 8) throw new Error("Rendered PDF text color missing on page " + page);
+  }
+  for (const [label, name] of [
+    ["원본 추가", "원본A"],
+    ["원본 추가", "원본B"],
+    ["원본 교체", "원본C"],
+  ]) {
+    const path = join(dir, name + ".pdf");
+    writeFileSync(path, name === "원본C" ? fixture().replace("1 0 0 rg", "0 0 1 rg") : fixture(), "latin1");
+    await projectFile(sheet, pid, "open", path, label, label);
+    await until(name, () => selectedSource(wp) === name + ".pdf");
+    if (!getWindowText(sheet).includes("캡처 3 · 글 2")) throw new Error("Source switch discarded the layout");
+  }
+  function selectedSource(parent: number) {
+    let value = "";
+    enumChildWindows(parent, (h) => {
+      if (getClassName(h) === "ComboBox" && isWindowVisible(h)) value = getControlText(h, 128);
+      return !value;
+    });
+    return value;
+  }
+  const combined = join(dir, "여러 원본.edusheet");
+  await projectFile(sheet, pid, "save", combined, "다른 이름으로 저장");
+  const v3 = await savedProject(sheet, combined);
+  if (
+    v3.readUInt32LE(12) !== 3 ||
+    !v3.includes(Buffer.from("원본A.pdf")) ||
+    v3.includes(Buffer.from("원본B.pdf")) ||
+    !v3.includes(Buffer.from("원본C.pdf"))
+  )
+    throw new Error("Wrong source list");
+  await projectFile(sheet, pid, "open", combined);
+  let box = 0;
+  enumChildWindows(wp, (h) => {
+    if (getClassName(h) === "ComboBox" && isWindowVisible(h)) box = h;
+    return !box;
+  });
+  if (sendMessage(box, 0x0146, 0, 0) !== 2n) throw new Error("Source choices were lost");
+  sendMessage(box, 0x014e, 0, 0);
+  sendMessage(wp, WM_COMMAND, (9 << 16) | getWindowLong(box, GWL_ID), box);
+  await until(
+    "switch back to first PDF",
+    () => selectedSource(wp) === "원본A.pdf" && getWindowText(sheet).includes("캡처 3 · 글 2"),
+  );
+  const frame = await waitForFrame(pid);
+  if (!frame) throw new Error("No source frame");
+  const canvas = findCanvas(frame);
+  for (const [idx, channel] of (["red", "blue"] as const).entries()) {
+    sendMessage(box, 0x014e, idx, 0);
+    sendMessage(wp, WM_COMMAND, (9 << 16) | getWindowLong(box, GWL_ID), box);
+    const region = await until("source " + channel, () => paperBounds(canvas, channel)).catch((err) => {
+      captureWindowToPng(frame, join(dir, "source-switch-frame.png"));
+      captureWindowToPng(canvas, join(dir, "source-switch-canvas.png"));
+      throw new Error(
+        err.message +
+          "; selected=" +
+          selectedSource(wp) +
+          "; title=" +
+          getWindowText(frame) +
+          "; canvas=" +
+          JSON.stringify(getClientRect(canvas)),
+      );
+    });
+    sendCommand(frame, cmdId("CmdCaptureProblem"));
+    const overlay = await until("source selection overlay", () => findChildWindow(canvas, "EduToolProblemCapture"));
+    drag(
+      overlay,
+      Math.round(region.left + region.width * 0.1),
+      Math.round(region.top + region.height * 0.1),
+      Math.round(region.left + region.width * 0.7),
+      Math.round(region.top + region.height * 0.7),
+    );
+    await until("new source clip", () => getWindowText(sheet).includes("캡처 " + (4 + idx)));
+    const r = getClientRect(sheet);
+    drag(
+      sheet,
+      Math.round(r.right / 2),
+      Math.round(r.bottom * 0.38),
+      Math.round(r.right / 2),
+      Math.round(r.bottom * (0.45 + 0.1 * idx)),
+    );
+    await click(sheet, "배치 확정");
+  }
+  const final = join(dir, "원본 두 개로 만든 문제지.edusheet");
+  await projectFile(sheet, pid, "save", final, "다른 이름으로 저장");
+  const saved = await savedProject(sheet, final);
+  if (saved.readUInt32LE(24) !== 7) throw new Error("Missing captures after switching PDFs");
+  await click(sheet, "모두 선택");
+  await click(sheet, "복제");
+  await click(wp, "프로젝트 저장");
+  await until(
+    "save updates current project",
+    () => readFileSync(final).readUInt32LE(24) > 7 && !getWindowText(sheet).endsWith("*"),
+  );
+  await checkSheetSubset(wp, pid, dir);
+  await editWords("굵기 저장 확인", 1);
+  await click(sheet, "굵게");
+  await until("bold enabled", () => button(sheet, "굵게 ✓"));
+  const styled = join(dir, "글 서식.edusheet");
+  await projectFile(sheet, pid, "save", styled, "다른 이름으로 저장");
+  const styledBytes = await savedProject(sheet, styled);
+  if (styledBytes.readUInt32LE(12) !== 4) throw new Error("Custom bold style was lost");
+  await projectFile(sheet, pid, "open", styled);
+  const restored = join(dir, "글 서식 복원.edusheet");
+  await projectFile(sheet, pid, "save", restored, "다른 이름으로 저장");
+  if (!(await savedProject(sheet, restored)).equals(styledBytes)) throw new Error("Styles changed on project reopen");
+}
+
+async function checkSheetSubset(workspace: number, pid: number, dir: string) {
+  postMessage(button(workspace, "PDF 내보내기"), BM_CLICK, 0, 0);
+  const picker = await until("A4 page picker", () => dialogFor(pid, "저장할 문제지 선택"));
+  await click(picker, "페이지 범위");
+  typeControlText(findChildWindow(picker, "Edit"), "2");
+  await click(picker, "각각 PDF로 저장");
+  postMessage(button(picker, "다음"), BM_CLICK, 0, 0);
+  const folder = await until("sheet folder", () => dialogFor(pid, "문제지 PDF 저장 폴더"));
+  const dest = join(dir, "선택 문제지");
+  mkdirSync(dest);
+  let name = 0;
+  enumChildWindows(folder, (h) => {
+    if (getClassName(h) === "Edit" && isWindowVisible(h) && getWindowLong(h, GWL_ID) === 0x0480) name = h;
+    return !name;
+  });
+  typeControlText(name, dest);
+  postMessage(button(folder, "이 폴더에 저장"), BM_CLICK, 0, 0);
+  const selected = join(dest, "문제지_001.pdf");
+  await until("selected A4 page", () => existsSync(selected));
+  const inspect = Bun.spawnSync([EXE, "show", selected, "pages"]).stdout.toString();
+  if (inspect.match(/page \d+ = /g)?.length !== 1 || existsSync(join(dest, "문제지_002.pdf")))
+    throw new Error("Separate export ignored the selected A4 range");
 }
 
 export async function testit(): Promise<void> {
@@ -428,14 +652,21 @@ export async function testit(): Promise<void> {
       throw new Error("Missing workspace mode buttons");
     if (isWindowVisible(findChildWindow(frame, "SUMATRA_VIRT_TOOLBAR")))
       throw new Error("Legacy toolbar overlaps workspace");
+    for (const name of ["열기", "검색", "목차", "인쇄", "더보기"]) {
+      if (!button(workspace, name)) throw new Error(`Missing frequent action: ${name}`);
+    }
     const readerWidth = getClientRect(canvas).right;
-    sendCommand(frame, cmdId("CmdOriginalDocumentColors"));
+    await click(workspace, "쪽 미리보기");
+    await until("thumbnail pane", () => getClientRect(canvas).right < readerWidth);
+    await click(workspace, "쪽 미리보기");
+    await until("thumbnail pane closed", () => getClientRect(canvas).right === readerWidth);
+    await click(workspace, "원본 → 청칠판");
     await until("configured colors restored", () => {
       const p = captureWindowPixels(canvas)!;
       const i = (Math.floor(p.h * 0.55) * p.w + Math.floor(p.w / 2)) * 4;
       return p.data[i] < 100 && p.data[i + 1] < 100 && p.data[i + 2] < 100;
     });
-    sendCommand(frame, cmdId("CmdOriginalDocumentColors"));
+    await click(workspace, "청칠판 → 원본");
     await until("original color restored despite grayscale", () => paperBounds(canvas, "red"));
     const fontBefore = captureWindowPixels(workspace)!;
     sendCommand(frame, cmdId("CmdTogglePretendard"));
@@ -464,7 +695,8 @@ export async function testit(): Promise<void> {
       );
     });
     if (!isWindowEnabled(frame)) throw new Error("Dual workspace disabled the PDF window");
-    checkWorkspace(frame, canvas, emptySheet);
+    await checkWorkspace(frame, canvas, emptySheet);
+    await checkSelectionTools(emptySheet, 0);
     captureWindowToPng(frame, join(dir, "dual.png"));
     await click(workspace, "PDF 보기");
     await until("reader restored", () => !isWindowVisible(emptySheet) && getClientRect(canvas).right === readerWidth);
@@ -480,7 +712,7 @@ export async function testit(): Promise<void> {
       moveWindow(frame, 30, 30, width, 850);
       await until("workspace resize", () => getClientRect(frame).right <= width);
       sendMessage(frame, 0, 0, 0);
-      checkWorkspace(frame, canvas, emptySheet);
+      await checkWorkspace(frame, canvas, emptySheet);
       captureWindowToPng(frame, join(dir, `dual-${width}.png`));
     }
     moveWindow(frame, 30, 30, 1280, 950);
@@ -488,7 +720,7 @@ export async function testit(): Promise<void> {
     await until("fullscreen hides workspace", () => !isWindowVisible(workspace) && isWindowVisible(canvas));
     sendCommand(frame, cmdId("CmdToggleFullscreen"));
     await until("fullscreen restores dual workspace", () => isWindowVisible(emptySheet));
-    checkWorkspace(frame, canvas, emptySheet);
+    await checkWorkspace(frame, canvas, emptySheet);
     const modeHeight = () => {
       const r = getWindowRect(button(workspace, "문제지 만들기"));
       return r.bottom - r.top;
@@ -497,7 +729,7 @@ export async function testit(): Promise<void> {
     for (const scale of [1.25, 1.5, 0.75, 1]) {
       sendCommand(frame, cmdId("CmdDebugToggleDpiOverride"));
       await until(`workspace DPI ${scale}`, () => Math.abs(modeHeight() - normalHeight * scale) <= 2);
-      checkWorkspace(frame, canvas, emptySheet);
+      await checkWorkspace(frame, canvas, emptySheet);
       captureWindowToPng(frame, join(dir, `dpi-${scale}.png`));
     }
     sendCommand(frame, cmdId("CmdToggleLightDarkTheme"));
@@ -526,6 +758,7 @@ export async function testit(): Promise<void> {
         return hwnd && isWindowVisible(hwnd) && getWindowText(hwnd).includes(`캡처 ${count}`) ? hwnd : 0;
       });
       if (!isWindowEnabled(frame)) throw new Error("Source window is disabled during placement");
+      await checkSelectionTools(sheet, 1);
       return sheet;
     }
 
@@ -557,6 +790,20 @@ export async function testit(): Promise<void> {
     await drop(sheet);
     captureWindowToPng(sheet, join(dir, "pending.png"));
     await confirm(sheet);
+    const selected = selectionBounds(sheet);
+    drag(sheet, 8, getClientRect(sheet).bottom - 70, 8, getClientRect(sheet).bottom - 70);
+    await checkSelectionTools(sheet, 0);
+    const x = Math.round((selected.left + selected.right) / 2);
+    const y = Math.round((selected.top + selected.bottom) / 2);
+    drag(sheet, x, y, x, y);
+    await checkSelectionTools(sheet, 1);
+    const reselected = selectionBounds(sheet);
+    if (JSON.stringify(selected) !== JSON.stringify(reselected)) throw new Error("Selection shifted the paper");
+    sendMessage(sheet, WM_LBUTTONDOWN, MK_LBUTTON | MK_CONTROL, packCoords(x, y));
+    sendMessage(sheet, WM_LBUTTONUP, MK_CONTROL, packCoords(x, y));
+    await checkSelectionTools(sheet, 0);
+    drag(sheet, x, y, x, y);
+    await checkSelectionTools(sheet, 1);
 
     sendCommand(frame, cmdId("CmdGoToNextPage"));
     await until("second PDF page", () => paperBounds(canvas, "blue"));
@@ -566,6 +813,7 @@ export async function testit(): Promise<void> {
     sendCommand(frame, cmdId("CmdProblemSheet"));
     await until("reopen sheet", () => isWindowVisible(sheet));
     await click(sheet, "모두 선택");
+    await checkSelectionTools(sheet, 2);
     await click(sheet, "세로 정렬");
     await until("vertical alignment", () => aligned(sheet, "vertical"));
     captureWindowToPng(sheet, join(dir, "vertical.png"));
@@ -588,17 +836,12 @@ export async function testit(): Promise<void> {
     await until("reopen sheet", () => isWindowVisible(sheet));
     await click(sheet, "이전");
     await until("first A4 page", () => getWindowText(sheet).includes("1 / 2"));
+    await checkSelectionTools(sheet, 0);
 
     const save = await until("save button", () => button(workspace, "PDF 내보내기"));
     postMessage(save, BM_CLICK, 0, 0);
-    const dialog = await until("save dialog", () => {
-      let found = 0;
-      enumWindows((hwnd) => {
-        if (getWindowPid(hwnd) === proc.pid && getClassName(hwnd) === "#32770" && isWindowVisible(hwnd)) found = hwnd;
-        return true;
-      });
-      return found;
-    });
+    await selectSheetPages(proc.pid!);
+    const dialog = await until("A4 output filename", () => dialogFor(proc.pid!, "A4 문제지 PDF 저장"));
     captureWindowToPng(dialog, join(dir, "save-dialog.png"));
     const filename = await until("filename edit", () => {
       let found = 0;
@@ -683,8 +926,9 @@ export async function testit(): Promise<void> {
       await until("restored second page", () => getWindowText(freshSheet).includes("2 / 2"));
       await click(freshSheet, "이전");
       const copy = join(dir, "restarted.edusheet");
-      await projectFile(freshSheet, reopened.pid!, "save", copy);
+      await projectFile(freshSheet, reopened.pid!, "save", copy, "다른 이름으로 저장");
       if (!(await savedProject(freshSheet, copy)).equals(project)) throw new Error("Restarted project differs");
+      await checkSheetEditing(freshSheet, reopened.pid!, dir);
       await click(getParentWindow(freshSheet), "PDF 보기");
       postMessage(freshFrame, WM_CLOSE, 0, 0);
       await until("restarted clean exit", () => reopened.exitCode !== null);

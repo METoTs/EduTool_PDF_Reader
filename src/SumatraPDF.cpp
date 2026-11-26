@@ -353,6 +353,7 @@ LoadArgs* LoadArgs::Clone() {
     res->targetTab = this->targetTab;
     res->forceReuse = this->forceReuse;
     res->forceNewWindow = this->forceNewWindow;
+    res->workspaceTab = workspaceTab;
     res->noSavePrefs = this->noSavePrefs;
     res->onFinished = this->onFinished;
     res->hwndPwdParent = this->hwndPwdParent;
@@ -4007,7 +4008,7 @@ MainWindow* LoadDocumentFinish(LoadArgs* args) {
     // it loaded, so it's no longer one of the files next/prev skips
     MarkFileOpenedOk(fullPath);
 
-    bool openNewTab = SettingsUseTabs() && !args->forceReuse;
+    bool openNewTab = (SettingsUseTabs() || args->workspaceTab) && !args->forceReuse;
     ReportIf(openNewTab && args->forceReuse);
 
     // Clear any tip from the previous document/tab (LoadModelIntoTab also does
@@ -4163,7 +4164,7 @@ MainWindow* LoadDocumentFinish(LoadArgs* args) {
 
 static MainWindow* MaybeCreateWindowForFileLoad(LoadArgs* args) {
     MainWindow* win = args->win;
-    bool openNewTab = SettingsUseTabs() && !args->forceReuse && !args->forceNewWindow;
+    bool openNewTab = (SettingsUseTabs() || args->workspaceTab) && !args->forceReuse && !args->forceNewWindow;
     if (openNewTab && !args->win) {
         // modify the args so that we always reuse the same window
         // TODO: enable the tab bar if tabs haven't been initialized
@@ -13196,6 +13197,7 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             UpdateDocumentColors();
             ScheduleSaveSettings();
             for (MainWindow* w : gWindows) {
+                RefreshPaperWorkspace(w);
                 ReCreateToolbar(w);
                 ScheduleUiUpdate(w, kUiForceRelayout | kUiToolbarDirty);
             }

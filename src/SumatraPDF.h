@@ -263,6 +263,7 @@ struct LoadArgs {
     bool forceReuse = false;
     // do not add as a tab of an existing window (-new-window with several files)
     bool forceNewWindow = false;
+    bool workspaceTab = false;
     // over-writes placeWindow and other flags and forces no changing
     // of window location after loading
     bool noPlaceWindow = false;
